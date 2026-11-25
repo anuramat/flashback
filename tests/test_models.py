@@ -1,0 +1,73 @@
+"""The real models, on the CPU: `just test -m slow`.
+
+Downloads the weights on first use.
+"""
+
+from pathlib import Path
+
+import insightface
+import pytest
+from conftest import BLUE, GREEN, RED, Run, jpeg
+from PIL import Image
+
+pytestmark = pytest.mark.slow
+
+# six people facing the camera
+GROUP = Path(insightface.__file__).parent / "data/images/t1.jpg"
+
+
+# acceptance criterion 11
+def test_search_ranks_the_matching_photo_first(run: Run, photos: Path) -> None:
+    for name, colour in (("red", RED), ("green", GREEN), ("blue", BLUE)):
+        jpeg(photos / f"{name}.jpg", Image.new("RGB", (384, 384), colour))
+    jpeg(photos / "people.jpg", Image.open(GROUP))
+    assert run("scan", "--device", "cpu", photos)["computed"] == 4
+    for query, best in (
+        ("a group of people", "people"),
+        ("a plain red square", "red"),
+        ("Green", "green"),
+        ("the colour blue", "blue"),
+    ):
+        results = run("search", query, photos)["results"]
+        assert Path(results[0]["path"]).stem == best, query
+        assert results[0]["similarity"] > results[1]["similarity"] + 0.01
+    assert len(run("search", "--limit", 1, "people", photos)["results"]) == 1
+    # the image embeddings of the solid colours are closer to each other
+    cut = run("clusters", "--cut", 0.5, photos)["clusters"]
+    assert [str(photos / "people.jpg")] in cut
+
+
+def test_faces_of_real_people(run: Run, photos: Path) -> None:
+    group = Image.open(GROUP)
+    full = jpeg(photos / "full.jpg", group)
+    # the three people on the left, slightly larger
+    left = group.crop((0, 0, group.width // 2, group.height))
+    jpeg(photos / "left.jpg", left.resize((left.width * 5 // 4, left.height * 5 // 4)))
+    run("scan", "--device", "cpu", photos)
+    found = sorted(run("info", full)[0]["faces"], key=lambda face: face["box"][0])
+    assert len(found) == 6
+    for face in found:
+        x1, y1, x2, y2 = face["box"]
+        assert 0 <= x1 < x2 <= 1 and 0 <= y1 < y2 <= 1
+        assert face["confidence"] > 0.5 and face["focus"] > 0
+        assert 0 <= face["eyes_open"] <= 10 and 0 <= face["smile"] <= 10
+    # from the left: two calm faces, then two broad smiles, the second one squinting
+    assert all(4 < face["smile"] < 6 for face in found[:2])
+    assert all(face["smile"] > 8 for face in found[2:4])
+    assert found[1]["eyes_open"] > found[3]["eyes_open"] + 3
+
+    unnamed = run("people", photos)["unnamed"]
+    assert sorted(map(len, unnamed)) == [1, 1, 1, 2, 2, 2]
+    # the leftmost person is on both photos
+    stored = run("info", full)[0]["faces"]
+    run("label", "Alice", f"{full}#{stored.index(found[0])}")
+    people = run("people", photos)
+    (alice,) = people["named"]
+    assert [(Path(f["path"]).name, f["labelled"]) for f in alice["faces"]] == [
+        ("full.jpg", True),
+        ("left.jpg", False),
+    ]
+    assert sorted(map(len, people["unnamed"])) == [1, 1, 1, 2, 2]
+    (other,) = (f for f in alice["faces"] if not f["labelled"])
+    run("label", "--not", "Alice", f"{other['path']}#{other['face']}")
+    assert len(run("people", photos)["named"][0]["faces"]) == 1

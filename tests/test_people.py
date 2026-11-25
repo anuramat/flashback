@@ -1,0 +1,348 @@
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from conftest import BLACK, BLUE, GREEN, RED, Run, angle, face, halves, jpeg, put
+
+from flashback import faces, store
+
+LEFT, RIGHT = (0.1, 0.2, 0.3, 0.6), (0.6, 0.2, 0.8, 0.6)
+
+
+def names(document: dict[str, Any]) -> dict[str, list[tuple[str, int, bool]]]:
+    """Name -> (file, face, labelled) of the faces `people` gave it."""
+    return {
+        person["name"]: [
+            (Path(found["path"]).name, found["face"], found["labelled"])
+            for found in person["faces"]
+        ]
+        for person in document["named"]
+    }
+
+
+def unnamed(document: dict[str, Any]) -> list[list[tuple[str, int]]]:
+    return [
+        [(Path(found["path"]).name, found["face"]) for found in group]
+        for group in document["unnamed"]
+    ]
+
+
+@pytest.fixture
+def shoot(run: Run, photos: Path) -> Path:
+    """Red is on three photos, green on two, blue on one."""
+    jpeg(photos / "a.jpg", halves(RED, GREEN))
+    jpeg(photos / "b.jpg", halves(GREEN, RED))
+    jpeg(photos / "c.jpg", halves(RED, BLUE))
+    jpeg(photos / "d.jpg", halves(BLACK, BLACK))
+    run("scan", photos)
+    return photos
+
+
+def test_people_format(run: Run, shoot: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    put(shoot / "e.jpg")
+    document = run("people", shoot)
+    assert document["named"][0] == {
+        "name": "Alice",
+        "faces": [
+            {
+                "path": str(shoot / "a.jpg"),
+                "face": 0,
+                "box": [0, 0, 0.5, 1],
+                "labelled": True,
+            },
+            {
+                "path": str(shoot / "b.jpg"),
+                "face": 1,
+                "box": [0.5, 0, 1, 1],
+                "labelled": False,
+            },
+            {
+                "path": str(shoot / "c.jpg"),
+                "face": 0,
+                "box": [0, 0, 0.5, 1],
+                "labelled": False,
+            },
+        ],
+    }
+    assert document["unnamed"][0][0] == {
+        "path": str(shoot / "a.jpg"),
+        "face": 1,
+        "box": [0.5, 0, 1, 1],
+    }
+    assert document["unscanned"] == [str(shoot / "e.jpg")]
+
+
+def test_unnamed_faces_are_grouped_largest_first(run: Run, shoot: Path) -> None:
+    document = run("people", shoot)
+    assert document["named"] == []
+    assert unnamed(document) == [
+        [("a.jpg", 0), ("b.jpg", 1), ("c.jpg", 0)],
+        [("a.jpg", 1), ("b.jpg", 0)],
+        [("c.jpg", 1)],
+    ]
+
+
+def test_unnamed_faces_are_grouped_at_the_cut(run: Run, photos: Path) -> None:
+    # cosine distances: a-b 0.5, b-c 0.5, a-c 1.5; a-d and the rest above 0.55
+    for name, degrees in (("a", 0), ("b", 60), ("c", 120), ("d", 250)):
+        put(photos / f"{name}.jpg", faces=face(angle(degrees)))
+    groups = unnamed(run("people", photos))
+    # average linkage: c is 1.0 from the cluster of a and b
+    assert sorted(map(len, groups), reverse=True) == [2, 1, 1]
+    assert groups[0] in ([("a.jpg", 0), ("b.jpg", 0)], [("b.jpg", 0), ("c.jpg", 0)])
+
+
+# acceptance criterion 9
+def test_label_names_the_other_faces(run: Run, shoot: Path) -> None:
+    assert run("label", "Alice", f"{shoot / 'a.jpg'}#0") == {"labelled": 1}
+    document = run("people", shoot)
+    assert names(document) == {
+        "Alice": [("a.jpg", 0, True), ("b.jpg", 1, False), ("c.jpg", 0, False)]
+    }
+    assert unnamed(document) == [[("a.jpg", 1), ("b.jpg", 0)], [("c.jpg", 1)]]
+
+    run("label", "--not", "Alice", f"{shoot / 'b.jpg'}#1")
+    document = run("people", shoot)
+    assert names(document) == {"Alice": [("a.jpg", 0, True), ("c.jpg", 0, False)]}
+    assert [("b.jpg", 1)] in unnamed(document)
+
+
+def test_info_resolves_names(run: Run, shoot: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "--not", "Alice", f"{shoot / 'c.jpg'}#0")
+    resolved = {
+        Path(record["path"]).name: [(f["name"], f["labelled"]) for f in record["faces"]]
+        for record in run("info", shoot)
+    }
+    assert resolved == {
+        "a.jpg": [("Alice", True), (None, False)],
+        "b.jpg": [(None, False), ("Alice", False)],
+        "c.jpg": [(None, False), (None, False)],
+        "d.jpg": [],
+    }
+
+
+def test_references_come_from_outside_the_set(run: Run, shoot: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    assert names(run("people", shoot / "c.jpg")) == {"Alice": [("c.jpg", 0, False)]}
+
+
+def test_several_people(run: Run, shoot: Path) -> None:
+    assert run("label", "Bob", f"{shoot / 'a.jpg'}#1", f"{shoot / 'c.jpg'}#1") == {
+        "labelled": 2
+    }
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    document = run("people", shoot)
+    # people are listed by name
+    assert [person["name"] for person in document["named"]] == ["Alice", "Bob"]
+    assert names(document) == {
+        "Alice": [("a.jpg", 0, True), ("b.jpg", 1, False), ("c.jpg", 0, False)],
+        # the two references of Bob are different people: either one names a face
+        "Bob": [("a.jpg", 1, True), ("b.jpg", 0, False), ("c.jpg", 1, True)],
+    }
+    assert document["unnamed"] == []
+
+
+def test_label_replaces_the_positive_label(run: Run, shoot: Path, home: Path) -> None:
+    target = f"{shoot / 'a.jpg'}#0"
+    run("label", "Alice", target)
+    run("label", "--not", "Carol", target)
+    run("label", "Bob", target)
+    assert names(run("people", shoot)).keys() == {"Bob"}
+    rows = sqlite3.connect(home / "state.db").execute(
+        "SELECT name, negative FROM label"
+    )
+    assert sorted(rows) == [("Bob", 0), ("Carol", 1)]
+
+
+def test_unlabel_removes_every_label(run: Run, shoot: Path, home: Path) -> None:
+    target, other = f"{shoot / 'a.jpg'}#0", f"{shoot / 'a.jpg'}#1"
+    run("label", "Alice", target)
+    run("label", "--not", "Bob", target)
+    run("label", "Carol", other)
+    assert run("unlabel", target) == {"removed": 2}
+    assert names(run("people", shoot)) == {
+        "Carol": [("a.jpg", 1, True), ("b.jpg", 0, False)]
+    }
+    assert run("unlabel", target, other) == {"removed": 1}
+    assert (
+        sqlite3.connect(home / "state.db").execute("SELECT * FROM label").fetchall()
+        == []
+    )
+
+
+def test_rename(run: Run, shoot: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "--not", "Alice", f"{shoot / 'b.jpg'}#1")
+    run("label", "Bob", f"{shoot / 'a.jpg'}#1")
+    assert run("rename", "Alice", "Alicia") == {"renamed": 2}
+    assert names(run("people", shoot)) == {
+        "Alicia": [("a.jpg", 0, True), ("c.jpg", 0, False)],
+        "Bob": [("a.jpg", 1, True), ("b.jpg", 0, False)],
+    }
+    assert run("rename", "Nobody", "Somebody") == {"renamed": 0}
+
+
+def test_label_needs_a_scanned_face(run: Run, shoot: Path) -> None:
+    for target in (
+        f"{shoot / 'a.jpg'}#2",
+        f"{put(shoot / 'e.jpg')}#0",
+        "missing.jpg#0",
+    ):
+        with pytest.raises((IndexError, KeyError, FileNotFoundError)):
+            run("label", "Alice", target)
+    assert run("people", shoot)["named"] == []
+
+
+def test_similarity_threshold(run: Run, photos: Path) -> None:
+    # cos(63 degrees) = 0.454, cos(64 degrees) = 0.438
+    put(photos / "ref.jpg", faces=face(angle(0)))
+    put(photos / "near.jpg", faces=face(angle(63)))
+    put(photos / "far.jpg", faces=face(angle(64)))
+    run("label", "Alice", f"{photos / 'ref.jpg'}#0")
+    assert names(run("people", photos)) == {
+        "Alice": [("near.jpg", 0, False), ("ref.jpg", 0, True)]
+    }
+
+
+def test_nearest_reference_decides(run: Run, photos: Path) -> None:
+    put(photos / "alice.jpg", faces=face(angle(0)))
+    put(photos / "bob1.jpg", faces=face(angle(50)))
+    put(photos / "bob2.jpg", faces=face(angle(-50)))
+    put(photos / "x.jpg", faces=face(angle(20)))
+    put(photos / "y.jpg", faces=face(angle(30)))
+    run("label", "Alice", f"{photos / 'alice.jpg'}#0")
+    run("label", "Bob", f"{photos / 'bob1.jpg'}#0", f"{photos / 'bob2.jpg'}#0")
+    # y is nearer to a reference of Bob, although Bob's references average to Alice
+    resolved = {
+        Path(r["path"]).stem: r["faces"][0]["name"] for r in run("info", photos)
+    }
+    assert (resolved["x"], resolved["y"]) == ("Alice", "Bob")
+
+    # with a negative label the next best name is tried, if it is similar enough
+    run("label", "--not", "Alice", f"{photos / 'x.jpg'}#0")
+    run("label", "--not", "Bob", f"{photos / 'y.jpg'}#0")
+    resolved = {
+        Path(r["path"]).stem: r["faces"][0]["name"] for r in run("info", photos)
+    }
+    assert (resolved["x"], resolved["y"]) == ("Bob", "Alice")
+    put(photos / "z.jpg", faces=face(angle(-10)))
+    run("label", "--not", "Alice", f"{photos / 'z.jpg'}#0")
+    assert run("info", photos / "z.jpg")[0]["faces"][0]["name"] == "Bob"
+    put(photos / "w.jpg", faces=face(angle(-70)))
+    run("label", "--not", "Bob", f"{photos / 'w.jpg'}#0")
+    assert run("info", photos / "w.jpg")[0]["faces"][0]["name"] is None
+
+
+def test_labels_match_faces_by_overlap(run: Run, photos: Path) -> None:
+    """Labels survive a change of face model that moves the boxes."""
+    path = put(
+        photos / "a.jpg",
+        faces=np.concatenate([face(angle(0), LEFT), face(angle(90), RIGHT)]),
+    )
+    put(photos / "b.jpg", faces=face(angle(95)))
+    run("label", "Alice", f"{path}#0")
+    run("label", "--not", "Alice", f"{path}#1")
+    run("label", "Bob", f"{path}#1")
+    # the new model orders the faces differently, shifts the boxes and finds a third
+    shifted = (0.11, 0.22, 0.31, 0.62)  # overlaps LEFT by more than half
+    barely = (0.2, 0.2, 0.4, 0.6)  # overlaps LEFT by a third
+    put(path, faces=np.concatenate([
+        face(angle(88), RIGHT), face(angle(3), shifted), face(angle(3), barely),
+    ]))  # fmt: skip
+    assert faces.iou(LEFT, shifted) > 0.5 > faces.iou(LEFT, barely) > 0.3
+    found = run("info", path)[0]["faces"]
+    assert [(f["name"], f["labelled"]) for f in found] == [
+        ("Bob", True),
+        ("Alice", True),
+        ("Alice", False),
+    ]
+    # references use the embeddings of the new model
+    assert run("info", photos / "b.jpg")[0]["faces"][0]["name"] == "Bob"
+    assert run("unlabel", f"{path}#1") == {"removed": 1}
+    assert [f["name"] for f in run("info", path)[0]["faces"]] == ["Bob", None, None]
+
+
+# acceptance criterion 10
+def test_names_survive_losing_the_cache(run: Run, shoot: Path, home: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "Bob", f"{shoot / 'a.jpg'}#1")
+    run("label", "--not", "Alice", f"{shoot / 'b.jpg'}#1")
+    before = run("people", shoot)
+    assert names(before).keys() == {"Alice", "Bob"}
+
+    for path in home.glob("cache.db*"):
+        path.unlink()
+    lost = run("people", shoot)
+    assert lost["named"] == [] and len(lost["unscanned"]) == 4
+    # names resolve again only once the labelled photos are rescanned
+    run("scan", shoot / "b.jpg", shoot / "c.jpg", shoot / "d.jpg")
+    assert run("people", shoot)["named"] == []
+    run("scan", shoot)
+    assert run("people", shoot) == before
+
+
+def test_state_does_not_depend_on_models(run: Run, shoot: Path, home: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "--not", "Bob", f"{shoot / 'a.jpg'}#1")
+    rows = sqlite3.connect(home / "state.db").execute("SELECT * FROM label").fetchall()
+    fingerprint = store.fingerprint(str(shoot / "a.jpg"))
+    assert rows == [
+        (fingerprint, 0, 0, 0.5, 1, "Alice", 0),
+        (fingerprint, 0.5, 0, 1, 1, "Bob", 1),
+    ]
+
+
+def test_iou() -> None:
+    assert faces.iou((0, 0, 1, 1), (0, 0, 1, 1)) == 1
+    assert faces.iou((0, 0, 1, 1), (2, 2, 3, 3)) == 0
+    assert faces.iou((0, 0, 1, 1), (1, 0, 2, 1)) == 0
+    assert faces.iou((0, 0, 2, 2), (1, 1, 3, 3)) == pytest.approx(1 / 7)
+    assert faces.iou((0, 0, 2, 2), (0, 0, 2, 1)) == pytest.approx(0.5)
+
+
+def landmarks(
+    eye_height: float = 0.3, lift: float = 0.02, turn: float = 0
+) -> np.ndarray:
+    """A schematic face, turned: eyes of width 1 above a mouth of width 2."""
+    # eight points on the lids and, as in the real layout, two on the pupil
+    around = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+    lids = np.stack([np.cos(around) / 2, np.sin(around) * eye_height / 2], axis=1)
+    eye = np.concatenate([lids, np.zeros((2, 2))])
+    points = np.zeros((106, 2))
+    points[faces.EYES[0]] = eye - np.array([1, 0])
+    points[faces.EYES[1]] = eye + np.array([1, 0])
+    # image coordinates: the mouth is below the eyes, a lifted corner has a smaller y
+    lips = np.stack([np.linspace(-0.8, 0.8, 18), np.tile([2.9, 3.1], 9)], axis=1)
+    corner_y = 3 - 2 * lift / 0.9  # the centre of the mouth moves by a tenth of it
+    points[faces.MOUTH] = [(-1, corner_y), *lips[:8], (1, corner_y), *lips[8:]]
+    rotation = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    return (points @ rotation.T * 80 + 500).astype(np.float32)
+
+
+def test_eyes_open() -> None:
+    assert faces.eyes_open(landmarks(eye_height=0.02)) == 0
+    assert faces.eyes_open(landmarks(eye_height=0.1)) == pytest.approx(0, abs=0.01)
+    assert faces.eyes_open(landmarks(eye_height=0.25)) == pytest.approx(5, abs=0.01)
+    assert faces.eyes_open(landmarks(eye_height=0.4)) == pytest.approx(10, abs=0.01)
+    assert faces.eyes_open(landmarks(eye_height=0.6)) == 10
+
+
+def test_smile() -> None:
+    assert faces.smile(landmarks(lift=0.02)) == pytest.approx(5, abs=0.01)
+    assert faces.smile(landmarks(lift=0.085)) == pytest.approx(7.5, abs=0.01)
+    assert faces.smile(landmarks(lift=0.15)) == pytest.approx(10, abs=0.01)
+    assert faces.smile(landmarks(lift=0.3)) == 10
+    assert faces.smile(landmarks(lift=-0.11)) == pytest.approx(0, abs=0.01)
+    assert faces.smile(landmarks(lift=-0.3)) == 0
+
+
+@pytest.mark.parametrize("turn", [0.5, -1.2, 3.0])
+def test_display_values_do_not_depend_on_roll(turn: float) -> None:
+    upright, turned = landmarks(0.2, 0.08), landmarks(0.2, 0.08, turn)
+    assert faces.eyes_open(turned) == pytest.approx(faces.eyes_open(upright), abs=0.01)
+    assert faces.smile(turned) == pytest.approx(faces.smile(upright), abs=0.01)
+    assert 0 < faces.eyes_open(upright) < 10 and 5 < faces.smile(upright) < 10

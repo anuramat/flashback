@@ -1,0 +1,501 @@
+import hashlib
+import io
+import shutil
+import sqlite3
+from pathlib import Path
+
+import numpy as np
+import pytest
+from conftest import (
+    BLACK,
+    GREEN,
+    RED,
+    Run,
+    embed_image,
+    halves,
+    jpeg,
+    jpeg_bytes,
+    raw,
+    snapshot,
+    texture,
+)
+from PIL import Image, ImageFilter
+
+from flashback import cli, models, scan, store
+
+WHITE = (255, 255, 255)
+
+
+def shoot(photos: Path, count: int = 3) -> list[Path]:
+    """Distinct photos with faces, taken a second apart."""
+    return [
+        jpeg(
+            photos / f"{i}.jpg",
+            halves(RED, (0, 255 - 40 * i, 0)),
+            time=f"2026:05:01 14:03:{i:02}",
+        )
+        for i in range(count)
+    ]
+
+
+@pytest.fixture
+def computed(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The names of the outputs computed, in order."""
+    names = []
+
+    def counting(name: str, produce: scan.Callable) -> scan.Callable:
+        def counted(photo: scan.Photo) -> object:
+            names.append(name)
+            return produce(photo)
+
+        return counted
+
+    for name, produce in scan.PRODUCE.items():
+        monkeypatch.setitem(scan.PRODUCE, name, counting(name, produce))
+    return names
+
+
+def test_fingerprint_of_small_file(tmp_path: Path) -> None:
+    data = b"small"
+    (tmp_path / "f").write_bytes(data)
+    expected = hashlib.blake2b(
+        len(data).to_bytes(8, "little") + data + data, digest_size=16
+    ).hexdigest()
+    assert store.fingerprint(str(tmp_path / "f")) == expected
+    assert len(expected) == 32
+
+
+def test_fingerprint_of_large_file(tmp_path: Path) -> None:
+    data = np.random.default_rng(0).bytes(200_000)
+    (tmp_path / "f").write_bytes(data)
+    expected = hashlib.blake2b(
+        (200_000).to_bytes(8, "little") + data[:65536] + data[-65536:], digest_size=16
+    ).hexdigest()
+    assert store.fingerprint(str(tmp_path / "f")) == expected
+    # the middle of the file is not read, the size is
+    (tmp_path / "g").write_bytes(data[:65536] + bytes(68_928) + data[-65536:])
+    assert store.fingerprint(str(tmp_path / "g")) == expected
+    (tmp_path / "h").write_bytes(data[:65536] + data[-65536:])
+    assert store.fingerprint(str(tmp_path / "h")) != expected
+
+
+def test_expand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    for name in ("d/b.jpg", "d/a.jpg", "d/sub/c.jpg", "e.jpg", "f.jpg"):
+        Path(name).parent.mkdir(parents=True, exist_ok=True)
+        Path(name).touch()
+    assert list(store.expand(["e.jpg", "d"])) == [
+        "e.jpg",
+        "d/a.jpg",
+        "d/b.jpg",
+        "d/sub/c.jpg",
+    ]
+    monkeypatch.setattr("sys.stdin", io.StringIO("f.jpg\nd/sub\n"))
+    assert list(store.expand(["-"])) == ["f.jpg", "d/sub/c.jpg"]
+
+
+def test_supported() -> None:
+    assert all(map(store.supported, ["a.jpg", "a.JPG", "a.jpeg", "a.nef", "a.NEF"]))
+    assert not any(map(store.supported, ["a.txt", "a.xmp", "a.nef.xmp", "nef", "a"]))
+
+
+def test_store_layout(run: Run, photos: Path, home: Path) -> None:
+    run("scan", *shoot(photos))
+    run("label", "Alice", f"{photos / '0.jpg'}#0")
+    assert {"cache.db", "state.db"} <= {path.name for path in home.iterdir()}
+    for name in ("cache.db", "state.db"):
+        assert sqlite3.connect(home / name).execute(
+            "PRAGMA journal_mode"
+        ).fetchone() == ("wal",)
+    # nothing in the store refers to a path
+    for path in home.iterdir():
+        assert b"photos" not in path.read_bytes()
+        assert b"0.jpg" not in path.read_bytes()
+    rows = sqlite3.connect(home / "cache.db").execute(
+        "SELECT name, producer FROM output WHERE fingerprint = ?",
+        (store.fingerprint(str(photos / "0.jpg")),),
+    )
+    assert dict(rows) == store.PRODUCERS
+
+
+def test_store_in_xdg_data_home(
+    run: Run, photos: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("FLASHBACK_HOME")
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    run("scan", *shoot(photos, 1))
+    assert (tmp_path / "data/flashback/cache.db").exists()
+
+
+def test_scan_summary(run: Run, photos: Path) -> None:
+    shoot(photos)
+    (photos / "notes.txt").write_text("not a photo")
+    (photos / "broken.jpg").write_bytes(b"not a JPEG")
+    summary = run("scan", photos, status=1)
+    assert summary == {
+        "computed": 3,
+        "current": 0,
+        "unsupported": 1,
+        "failed": 1,
+        "failed_paths": [str(photos / "broken.jpg")],
+    }
+    # the failed photo stored nothing
+    assert run("info", photos / "broken.jpg")[0].keys() == {"path", "fingerprint"}
+
+
+def test_scan_failure_does_not_stop(run: Run, photos: Path) -> None:
+    (photos / "0-broken.jpg").write_bytes(b"not a JPEG")
+    shoot(photos)
+    assert run("scan", photos, status=1)["computed"] == 3
+
+
+def test_scan_missing_file_fails(run: Run, photos: Path) -> None:
+    summary = run("scan", photos / "missing.jpg", status=1)
+    assert summary["failed_paths"] == [str(photos / "missing.jpg")]
+
+
+def test_scan_reads_stdin(run: Run, photos: Path) -> None:
+    paths = shoot(photos)
+    assert run("scan", "-", stdin=f"{paths[0]}\n{paths[1]}\n")["computed"] == 2
+    assert run("clusters", "-", stdin=f"{photos}\n")["unscanned"] == [str(paths[2])]
+
+
+def test_stdout_is_one_json_document(
+    photos: Path, monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    shoot(photos)
+    monkeypatch.setattr("sys.argv", ["flashback", "scan", str(photos)])
+    with pytest.raises(SystemExit):
+        cli.main()
+    out, err = capfd.readouterr()
+    assert out.count("\n") == 1 and out.startswith('{"computed": 3')
+    # what libraries print and the progress end up on stderr
+    assert "libraries print to stdout" in err
+    assert f"[3/3] {photos / '2.jpg'}" in err
+
+
+# acceptance criterion 1
+def test_second_scan_computes_nothing(
+    run: Run, photos: Path, computed: list[str]
+) -> None:
+    shoot(photos)
+    assert run("scan", photos)["computed"] == 3
+    assert sorted(computed) == sorted([*store.PRODUCERS] * 3)
+    computed.clear()
+    assert run("scan", photos) == {
+        "computed": 0,
+        "current": 3,
+        "unsupported": 0,
+        "failed": 0,
+        "failed_paths": [],
+    }
+    assert computed == []
+
+
+def test_identical_copies_share_a_record(
+    run: Run, photos: Path, computed: list[str]
+) -> None:
+    (path,) = shoot(photos, 1)
+    shutil.copy(path, photos / "copy.jpg")
+    assert run("scan", photos) == {
+        "computed": 1,
+        "current": 1,
+        "unsupported": 0,
+        "failed": 0,
+        "failed_paths": [],
+    }
+    first, second = run("info", photos)
+    assert first | {"path": ""} == second | {"path": ""}
+
+
+# acceptance criterion 2
+def test_moved_files_keep_their_records(
+    run: Run, photos: Path, computed: list[str]
+) -> None:
+    paths = shoot(photos)
+    run("scan", photos)
+    before = run("info", *paths)
+    (photos / "moved").mkdir()
+    moved = [path.rename(photos / "moved" / f"renamed-{path.name}") for path in paths]
+    computed.clear()
+    assert run("scan", photos)["computed"] == 0
+    assert computed == []
+    after = run("info", *moved)
+    assert [record["path"] for record in after] == [str(path) for path in moved]
+    assert [record | {"path": ""} for record in after] == [
+        record | {"path": ""} for record in before
+    ]
+    assert all(
+        record.keys() > {"meta", "focus", "exposure", "faces"} for record in after
+    )
+
+
+# acceptance criterion 3
+def test_photo_directory_is_left_unchanged(run: Run, photos: Path) -> None:
+    paths = shoot(photos)
+    (photos / "sub").mkdir()
+    raw(photos / "sub" / "r.nef", [jpeg_bytes(texture())])
+    (photos / "notes.txt").write_text("not a photo")
+    before = snapshot(photos)
+    run("scan", photos)
+    run("info", photos)
+    run("clusters", photos)
+    run("clusters", "--cut", 0.2, photos)
+    run("bursts", photos)
+    run("search", "red", photos)
+    run("people", photos)
+    run("label", "Alice", f"{paths[0]}#0")
+    run("label", "--not", "Alice", f"{paths[1]}#0")
+    run("people", photos)
+    run("rename", "Alice", "Bob")
+    run("unlabel", f"{paths[0]}#0")
+    assert snapshot(photos) == before
+
+
+# acceptance criterion 4
+def test_interrupted_scan_resumes(
+    run: Run, photos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shoot(photos, 5)
+    embedded = []
+
+    def interrupted(image: Image.Image, device: str) -> np.ndarray:
+        if len(embedded) == 2:
+            raise KeyboardInterrupt
+        embedded.append(image)
+        return embed_image(image, device)
+
+    monkeypatch.setattr(models, "embed_image", interrupted)
+    monkeypatch.setattr("sys.argv", ["flashback", "scan", str(photos)])
+    with pytest.raises(KeyboardInterrupt):
+        cli.main()
+    # the photo that was interrupted stored nothing
+    assert [
+        record.keys() > {"path", "fingerprint"} for record in run("info", photos)
+    ] == [
+        True,
+        True,
+        False,
+        False,
+        False,
+    ]
+
+    embedded.clear()
+    monkeypatch.setattr(
+        models, "embed_image", lambda *a: embedded.append(a) or embed_image(*a)
+    )
+    summary = run("scan", photos)
+    assert (summary["computed"], summary["current"]) == (3, 2)
+    assert len(embedded) == 3
+
+
+# acceptance criterion 5
+def test_bumped_producer_recomputes_one_output(
+    run: Run, photos: Path, computed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shoot(photos)
+    run("scan", photos)
+    before = run("info", photos)
+    monkeypatch.setitem(store.PRODUCERS, "focus", "laplacian-tiles@2")
+    # an output that is not current is treated as missing
+    assert all("focus" not in record for record in run("info", photos))
+    assert len(run("bursts", photos)["unscanned"]) == 3
+    assert run("clusters", photos)["unscanned"] == []
+    computed.clear()
+    assert run("scan", photos)["computed"] == 3
+    assert computed == ["focus"] * 3
+    assert run("info", photos) == before
+
+
+def test_exposure(run: Run, photos: Path) -> None:
+    half = Image.new("RGB", (200, 100), WHITE)
+    half.paste(BLACK, (0, 0, 50, 100))
+    # lossless enough: flat areas away from the edge keep their values
+    jpeg(photos / "half.jpg", half)
+    jpeg(photos / "grey.jpg", Image.new("RGB", (64, 64), (128, 128, 128)))
+    jpeg(photos / "red.jpg", Image.new("RGB", (64, 64), (254, 0, 0)))
+    run("scan", photos)
+    half_, grey, red = (
+        run("info", photos / f"{name}.jpg")[0]["exposure"]
+        for name in ("half", "grey", "red")
+    )
+    assert half_["clip_high"] == pytest.approx(0.75, abs=0.02)
+    assert half_["clip_low"] == pytest.approx(0.25, abs=0.02)
+    assert half_["median"] == pytest.approx(1.0, abs=0.01)
+    assert grey == {
+        "clip_high": 0,
+        "clip_low": 0,
+        "median": pytest.approx(128 / 255, abs=0.01),
+    }
+    # clipped as soon as any channel is, dark only when every channel is
+    assert red["clip_high"] == pytest.approx(1, abs=0.02)
+    assert red["clip_low"] == 0
+
+
+def test_focus(run: Run, photos: Path) -> None:
+    sharp = texture()
+    jpeg(photos / "sharp.jpg", sharp)
+    jpeg(photos / "blurred.jpg", sharp.filter(ImageFilter.GaussianBlur(2)))
+    jpeg(photos / "flat.jpg", Image.new("RGB", sharp.size, (128, 128, 128)))
+    # a sharp subject on a flat background scores as sharp
+    subject = Image.new("RGB", (1024, 768), (128, 128, 128))
+    subject.paste(sharp, (384, 288))
+    jpeg(photos / "subject.jpg", subject)
+    run("scan", photos)
+    focus = {
+        Path(record["path"]).stem: record["focus"] for record in run("info", photos)
+    }
+    assert focus["sharp"] > 10 * focus["blurred"] > 0
+    assert focus["flat"] == pytest.approx(0, abs=0.1)
+    assert focus["subject"] > 0.5 * focus["sharp"]
+
+
+def test_focus_matches_definition(run: Run, photos: Path) -> None:
+    path = jpeg(photos / "a.jpg", texture())
+    run("scan", path)
+    luma = np.asarray(Image.open(path).convert("RGB"), float) @ [0.299, 0.587, 0.114]
+    laplacian = (
+        luma[:-2, 1:-1]
+        + luma[2:, 1:-1]
+        + luma[1:-1, :-2]
+        + luma[1:-1, 2:]
+        - 4 * luma[1:-1, 1:-1]
+    )
+    height, width = laplacian.shape[0] // 16, laplacian.shape[1] // 16
+    tiles = [
+        laplacian[y * height : (y + 1) * height, x * width : (x + 1) * width].var(
+            ddof=1
+        )
+        for y in range(16)
+        for x in range(16)
+    ]
+    assert run("info", path)[0]["focus"] == pytest.approx(
+        np.mean(sorted(tiles)[-25:]), rel=1e-3
+    )
+
+
+def test_face_output(run: Run, photos: Path) -> None:
+    left = texture().crop((0, 0, 128, 192))
+    image = Image.new("RGB", (256, 192), BLACK)
+    image.paste(left, (0, 0))
+    image.paste(GREEN, (128, 0, 256, 192))
+    path = jpeg(photos / "a.jpg", image)
+    run("scan", path)
+    sharp, flat = run("info", path)[0]["faces"]
+    assert sharp["box"] == [0, 0, 0.5, 1]
+    assert flat["box"] == [0.5, 0, 1, 1]
+    assert sharp["confidence"] == pytest.approx(0.9)
+    # the focus of a face is that of its box
+    assert sharp["focus"] > 100 * flat["focus"]
+    assert sharp.keys() == {
+        "box",
+        "confidence",
+        "focus",
+        "eyes_open",
+        "smile",
+        "name",
+        "labelled",
+    }
+    (record,) = store.records([str(path)])[0]
+    assert record.outputs["faces"].dtype == store.FACE
+    assert record.outputs["faces"]["embedding"].dtype == np.float16
+    assert record.outputs["embedding"].dtype == np.float16
+    assert np.linalg.norm(record.outputs["embedding"].astype(float)) == pytest.approx(
+        1, abs=1e-3
+    )
+
+
+def test_photo_without_faces(run: Run, photos: Path) -> None:
+    path = jpeg(photos / "a.jpg", Image.new("RGB", (64, 64), BLACK))
+    run("scan", path)
+    assert run("info", path)[0]["faces"] == []
+    assert run("people", path) == {"named": [], "unnamed": [], "unscanned": []}
+
+
+def test_meta(run: Run, photos: Path) -> None:
+    jpeg(photos / "a.jpg", time="2026:05:01 14:03:22", subsecond="41", serial="3001234")
+    jpeg(photos / "b.jpg", time="2026:05:01 14:03:22", serial=None, model="Other")
+    Image.new("RGB", (64, 48)).save(photos / "c.jpg")
+    run("scan", photos)
+    a, b, c = (record["meta"] for record in run("info", photos))
+    assert a == {
+        "time": "2026-05-01T14:03:22.410",
+        "camera": "ACME / Cam / 3001234",
+        "width": 256,
+        "height": 192,
+    }
+    assert b["time"] == "2026-05-01T14:03:22.000"
+    assert b["camera"] == "ACME / Other"
+    assert c == {"time": None, "camera": "", "width": 64, "height": 48}
+
+
+@pytest.mark.parametrize(
+    ("orientation", "size", "red_corner"),
+    [
+        (1, (256, 192), (0, 0)),
+        (3, (256, 192), (1, 1)),
+        (6, (192, 256), (1, 0)),
+        (8, (192, 256), (0, 1)),
+    ],
+)
+def test_orientation(
+    run: Run,
+    photos: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    orientation: int,
+    size: tuple[int, int],
+    red_corner: tuple[int, int],
+) -> None:
+    """The analysed image is the oriented one, for a JPEG and for a RAW preview."""
+    image = Image.new("RGB", (256, 192), BLACK)
+    image.paste(RED, (0, 0, 32, 32))  # top left as stored
+    seen = []
+    monkeypatch.setattr(
+        models,
+        "embed_image",
+        lambda image, device: seen.append(image) or embed_image(image, device),
+    )
+    jpeg(photos / "a.jpg", image, orientation=orientation)
+    # the orientation of the preview itself is not the one of the containing file
+    preview = jpeg_bytes(image, exif=Image.Exif(), quality=95)
+    raw(photos / "b.nef", [preview], orientation=orientation)
+    run("scan", photos)
+    for record, analysed in zip(run("info", photos), seen, strict=True):
+        assert (
+            (record["meta"]["width"], record["meta"]["height"]) == size == analysed.size
+        )
+        x, y = (red_corner[0] * (size[0] - 1), red_corner[1] * (size[1] - 1))
+        assert analysed.getpixel((x, y))[0] > 200  # type: ignore[index]
+        assert analysed.getpixel((size[0] // 2, size[1] // 2)) == BLACK
+
+
+def test_raw_uses_largest_preview(
+    run: Run, photos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    small = jpeg_bytes(Image.new("RGB", (64, 48), RED))
+    large = jpeg_bytes(texture(), quality=95)
+    medium = jpeg_bytes(Image.new("RGB", (128, 96), GREEN))
+    path = raw(photos / "a.nef", [small, large, medium])
+    seen = []
+    monkeypatch.setattr(
+        models,
+        "embed_image",
+        lambda image, device: seen.append(image) or embed_image(image, device),
+    )
+    assert run("scan", path)["computed"] == 1
+    meta = run("info", path)[0]["meta"]
+    assert (meta["width"], meta["height"]) == (256, 192) == seen[0].size
+    assert meta["camera"] == "ACME / Cam"
+
+
+def test_raw_without_preview_fails(run: Run, photos: Path) -> None:
+    path = photos / "a.nef"
+    path.write_bytes(b"II*\0" + (8).to_bytes(4, "little") + bytes(6))
+    assert run("scan", path, status=1)["failed_paths"] == [str(path)]
+
+
+def test_jpeg_content_decides_not_the_suffix(run: Run, photos: Path) -> None:
+    """A record is a function of the bytes: a JPEG named .nef is still read as JPEG."""
+    path = jpeg(photos / "a.jpg").rename(photos / "a.nef")
+    assert run("scan", path)["computed"] == 1
+    assert run("info", path)[0]["meta"]["width"] == 256

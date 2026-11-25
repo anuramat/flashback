@@ -1,6 +1,10 @@
 """Photo analysis: one JSON document on stdout, logs on stderr."""
 
 import argparse
+import contextlib
+import json
+import sys
+from typing import Any
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -62,6 +66,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def run(args: argparse.Namespace) -> Any:
+    """Runs a command and returns its JSON document."""
+    # the model libraries are imported only by the commands that need them
+    if args.command == "scan":
+        from flashback.scan import scan
+
+        return scan(args)
+    from flashback import query
+
+    return getattr(query, args.command)(args)
+
+
 def main() -> None:
     args = build_parser().parse_args()
-    raise NotImplementedError(args.command)
+    with contextlib.redirect_stdout(sys.stderr):  # libraries print to stdout
+        document = run(args)
+    print(json.dumps(document))
+    sys.exit(args.command == "scan" and document["failed"] > 0)
