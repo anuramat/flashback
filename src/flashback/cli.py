@@ -1,0 +1,67 @@
+"""Photo analysis: one JSON document on stdout, logs on stderr."""
+
+import argparse
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="flashback", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def command(name: str, help: str) -> argparse.ArgumentParser:
+        return commands.add_parser(name, help=help, description=help)
+
+    def paths(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "paths",
+            nargs="+",
+            metavar="PATH",
+            help="file, directory, or - for paths on stdin",
+        )
+
+    def faces(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "faces", nargs="+", metavar="FACE", help="PATH#INDEX, as printed by info"
+        )
+
+    p = command("scan", "compute every missing output")
+    p.add_argument("--device")
+    paths(p)
+
+    p = command("info", "print everything stored for each photo")
+    paths(p)
+
+    p = command("clusters", "cluster the set by image similarity")
+    p.add_argument("--cut", type=float, metavar="DISTANCE")
+    paths(p)
+
+    p = command("bursts", "group the set into bursts and rank their frames")
+    p.add_argument("--max-gap", type=float, default=2, metavar="SECONDS")
+    p.add_argument("--min-similarity", type=float, default=0.85, metavar="COSINE")
+    paths(p)
+
+    p = command("search", "rank the set against a text query")
+    p.add_argument("--limit", type=int, metavar="N")
+    p.add_argument("query", metavar="QUERY")
+    paths(p)
+
+    p = command("people", "name the faces of the set and group the rest")
+    paths(p)
+
+    p = command("label", "state that the faces are, or are not, NAME")
+    p.add_argument("--not", dest="negative", action="store_true")
+    p.add_argument("name", metavar="NAME")
+    faces(p)
+
+    p = command("unlabel", "remove every label on the faces")
+    faces(p)
+
+    p = command("rename", "rename a person in all labels")
+    p.add_argument("old", metavar="OLD")
+    p.add_argument("new", metavar="NEW")
+
+    return parser
+
+
+def main() -> None:
+    args = build_parser().parse_args()
+    raise NotImplementedError(args.command)

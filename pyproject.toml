@@ -1,0 +1,33 @@
+[project]
+name = "flashback"
+version = "0.0.0"
+description = "Photo analysis CLI"
+requires-python = ">=3.13"
+dependencies = [
+    "insightface",
+    "numpy",
+    "onnxruntime",
+    "pillow",
+    "scipy",
+    "torch",
+    "transformers",
+]
+
+[project.scripts]
+flashback = "flashback.cli:main"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pyright]
+include = ["src", "tests"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
