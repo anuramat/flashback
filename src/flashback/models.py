@@ -43,11 +43,16 @@ def default_device() -> str:
 def embedder(device: str) -> tuple[Any, Any]:
     """The embedding model and its processor; the only place that loads them."""
     model = AutoModel.from_pretrained(checkpoint())
-    return model.to(device).eval(), AutoProcessor.from_pretrained(checkpoint())
+    # Half precision on a GPU: several times faster, and embeddings are stored
+    # as float16 anyway. It also keeps clear of ROCm's float32 attention
+    # kernel, which returns garbage on gfx1151 (AOTriton 0.12).
+    dtype = torch.float32 if device == "cpu" else torch.float16
+    processor = AutoProcessor.from_pretrained(checkpoint())
+    return model.to(device, dtype).eval(), processor
 
 
 def normalised(features: torch.Tensor) -> np.ndarray:
-    return torch.nn.functional.normalize(features[0], dim=0).cpu().numpy()
+    return torch.nn.functional.normalize(features[0].float(), dim=0).cpu().numpy()
 
 
 @torch.inference_mode()

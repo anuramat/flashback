@@ -10,10 +10,23 @@ import pytest
 from conftest import BLUE, GREEN, RED, Run, jpeg
 from PIL import Image
 
+from flashback import models
+
 pytestmark = pytest.mark.slow
 
 # six people facing the camera
 GROUP = Path(insightface.__file__).parent / "data/images/t1.jpg"
+
+
+def test_accelerator_agrees_with_cpu() -> None:
+    device = models.default_device()
+    if device == "cpu":
+        pytest.skip("no accelerator")
+    image = Image.open(GROUP)
+    assert models.embed_image(image, device) @ models.embed_image(image, "cpu") > 0.999
+    text = "a group of people"
+    assert models.embed_text(text, device) @ models.embed_text(text, "cpu") > 0.999
+    assert models.embed_image(image, device) @ models.embed_text(text, "cpu") > 0.05
 
 
 # acceptance criterion 11
