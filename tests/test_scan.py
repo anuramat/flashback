@@ -15,6 +15,7 @@ from conftest import (
     GREEN,
     RED,
     Run,
+    detect_faces,
     embed_image,
     halves,
     jpeg,
@@ -360,7 +361,7 @@ def test_photos_loaded_ahead_keep_their_outputs(run: Run, photos: Path) -> None:
         )
 
 
-def test_only_the_main_thread_runs_models(
+def test_only_the_main_thread_runs_the_model_on_the_device(
     run: Run, photos: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     threads = defaultdict(set)
@@ -379,9 +380,32 @@ def test_only_the_main_thread_runs_models(
     shoot(photos, 2 * scan.WORKERS)
     run("scan", photos)
     main = threading.main_thread()
-    assert threads["embed_image"] == threads["detect_faces"] == {main}
-    # what the models take is prepared ahead
-    assert threads["thumbnail"] and main not in threads["thumbnail"]
+    assert threads["embed_image"] == {main}
+    # what it takes is prepared ahead, and the faces need no device
+    for name in ("thumbnail", "detect_faces"):
+        assert threads[name] and main not in threads[name]
+
+
+def test_faces_do_not_wait_for_the_embedding(
+    run: Run, photos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    detected = []
+    later_photo_reached = threading.Event()
+
+    def detecting(rgb: np.ndarray) -> list[object]:
+        detected.append(rgb)
+        if len(detected) > 1:
+            later_photo_reached.set()
+        return detect_faces(rgb)
+
+    def embedding(image: Image.Image, device: str) -> np.ndarray:
+        assert later_photo_reached.wait(10)
+        return embed_image(image, device)
+
+    monkeypatch.setattr(models, "detect_faces", detecting)
+    monkeypatch.setattr(models, "embed_image", embedding)
+    shoot(photos)
+    assert run("scan", photos)["computed"] == 3
 
 
 def test_idle_openmp_threads_sleep() -> None:

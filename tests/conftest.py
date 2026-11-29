@@ -50,7 +50,7 @@ def embed_text(text: str, device: str) -> np.ndarray:
     return unit(np.array(COLOURS[text]) + 1)
 
 
-def detect_faces(rgb: np.ndarray, device: str) -> list[Any]:
+def detect_faces(rgb: np.ndarray) -> list[Any]:
     print("libraries print to stdout")
     height, width = rgb.shape[:2]
     found = []

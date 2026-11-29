@@ -3,10 +3,12 @@
 Downloads the weights on first use.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import insightface
 import numpy as np
+import onnxruntime
 import pytest
 from conftest import BLUE, GREEN, RED, Run, jpeg
 from PIL import Image
@@ -36,6 +38,30 @@ def test_thumbnail_is_what_the_processor_makes() -> None:
         models.embed_image(models.thumbnail(image), "cpu"),
         models.embed_image(image, "cpu"),
     )
+
+
+def test_threads_share_the_face_models(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]
+) -> None:
+    models.face_models.cache_clear()
+    sessions = []
+    session = onnxruntime.InferenceSession
+    monkeypatch.setattr(
+        onnxruntime,
+        "InferenceSession",
+        lambda *args: sessions.append(args) or session(*args),
+    )
+    rgb = np.asarray(Image.open(GROUP))
+    with ThreadPoolExecutor(4) as pool:
+        first, *rest = (
+            np.stack([face.normed_embedding for face in found])
+            for found in pool.map(models.detect_faces, [rgb] * 4)
+        )
+    # loaded once, without a complaint about an execution provider
+    assert len(sessions) == 3
+    assert "EP Error" not in "".join(capfd.readouterr())
+    assert len(first) == 6
+    assert all(np.array_equal(first, other) for other in rest)
 
 
 # acceptance criterion 11

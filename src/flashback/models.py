@@ -1,6 +1,7 @@
 """The models. Only scan and search may import this module."""
 
 import os
+import threading
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from transformers import AutoModel, AutoProcessor
 CHECKPOINT = "google/siglip2-so400m-patch14-384"
 REVISION = "e8e487298228002f3d8a82e0cd5c8ea9c567f57f"
 SIDE = 384  # of the square images the checkpoint takes
+LOADING = threading.Lock()  # several threads ask for the face models at once
 
 
 def weights() -> Path:
@@ -85,8 +87,11 @@ def embed_text(text: str, device: str) -> np.ndarray:
 
 
 @cache
-def face_models(device: str) -> tuple[Any, Any, Any]:
-    """Detection, landmarks and recognition; the only place that loads them."""
+def face_models() -> tuple[Any, Any, Any]:
+    """Detection, landmarks and recognition; the only place that loads them.
+
+    They run on the CPU, where any number of threads can use them at once.
+    """
     directory = Path(ensure_available("models", "buffalo_l", root=str(weights())))
     options = onnxruntime.SessionOptions()
     # Idle threads that spin starve every other thread pool of the process.
@@ -94,15 +99,11 @@ def face_models(device: str) -> tuple[Any, Any, Any]:
     # errors only: every batch of faces draws a warning, since the recognition
     # model declares batches of one
     options.log_severity_level = 3
-    providers = (
-        ["CPUExecutionProvider"]
-        if device == "cpu"
-        else onnxruntime.get_available_providers()
-    )
 
     def load(model: Any, file: str) -> Any:
         path = str(directory / file)
-        return model(path, onnxruntime.InferenceSession(path, options, providers))
+        session = onnxruntime.InferenceSession(path, options, ["CPUExecutionProvider"])
+        return model(path, session)
 
     detector = load(SCRFD, "det_10g.onnx")
     detector.prepare(0, input_size=(640, 640))
@@ -110,9 +111,10 @@ def face_models(device: str) -> tuple[Any, Any, Any]:
     return detector, landmarks, load(ArcFaceONNX, "w600k_r50.onnx")
 
 
-def detect_faces(rgb: np.ndarray, device: str) -> list[Any]:
+def detect_faces(rgb: np.ndarray) -> list[Any]:
     """InsightFace faces: bbox, det_score, landmark_2d_106, normed_embedding."""
-    detector, landmarks, recogniser = face_models(device)
+    with LOADING:
+        detector, landmarks, recogniser = face_models()
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     boxes, points = detector.detect(bgr)
     found = [

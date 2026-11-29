@@ -42,7 +42,7 @@ ORIENTATIONS = {
     8: Image.Transpose.ROTATE_90,
 }
 GRID = 16
-WORKERS = 4  # threads loading photos ahead of the models
+WORKERS = 8  # threads loading photos ahead of the models
 EXIFTOOL = threading.Lock()  # its process answers one thread at a time
 
 
@@ -142,7 +142,7 @@ def exposure(photo: Photo) -> dict[str, float]:
 
 def faces(photo: Photo) -> np.ndarray:
     pixels = photo.pixels.numpy()
-    found = models.detect_faces(pixels, photo.device)
+    found = models.detect_faces(pixels)
     height, width = pixels.shape[:2]
     size = np.array([width, height, width, height])
     stored = np.zeros(len(found), store.FACE)
@@ -165,11 +165,10 @@ PRODUCE: dict[str, Callable[[Photo], Any]] = {
 }
 
 
-# The producers that run a model, which only the main thread does, and what
-# the worker threads have ready for each of them.
+# The producers that run a model on the device, which only the main thread
+# does, and what the worker threads have ready for each of them.
 INPUTS: dict[str, Callable[[Photo], Any]] = {
     "embedding": lambda photo: photo.thumbnail,
-    "faces": lambda photo: (photo.pixels, photo.laplacian),
 }
 
 
