@@ -5,16 +5,20 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import cv2
 import numpy as np
 import onnxruntime
 import torch
 from huggingface_hub import snapshot_download
-from insightface.app import FaceAnalysis
+from insightface.app.common import Face
+from insightface.model_zoo import SCRFD, ArcFaceONNX, Landmark
+from insightface.utils import ensure_available, face_align
 from PIL import Image
 from transformers import AutoModel, AutoProcessor
 
 CHECKPOINT = "google/siglip2-so400m-patch14-384"
 REVISION = "e8e487298228002f3d8a82e0cd5c8ea9c567f57f"
+SIDE = 384  # of the square images the checkpoint takes
 
 
 def weights() -> Path:
@@ -55,6 +59,14 @@ def normalised(features: torch.Tensor) -> np.ndarray:
     return torch.nn.functional.normalize(features[0].float(), dim=0).cpu().numpy()
 
 
+def thumbnail(image: Image.Image) -> Image.Image:
+    """The image as the processor would resize it, which it is slow at.
+
+    Needs no model, so any thread can make it ahead of embed_image.
+    """
+    return image.resize((SIDE, SIDE), Image.Resampling.BILINEAR)
+
+
 @torch.inference_mode()
 def embed_image(image: Image.Image, device: str) -> np.ndarray:
     model, processor = embedder(device)
@@ -73,22 +85,48 @@ def embed_text(text: str, device: str) -> np.ndarray:
 
 
 @cache
-def face_analyser(device: str) -> FaceAnalysis:
+def face_models(device: str) -> tuple[Any, Any, Any]:
+    """Detection, landmarks and recognition; the only place that loads them."""
+    directory = Path(ensure_available("models", "buffalo_l", root=str(weights())))
+    options = onnxruntime.SessionOptions()
+    # Idle threads that spin starve every other thread pool of the process.
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    # errors only: every batch of faces draws a warning, since the recognition
+    # model declares batches of one
+    options.log_severity_level = 3
     providers = (
         ["CPUExecutionProvider"]
         if device == "cpu"
         else onnxruntime.get_available_providers()
     )
-    analyser = FaceAnalysis(
-        "buffalo_l",
-        root=str(weights()),
-        allowed_modules=["detection", "landmark_2d_106", "recognition"],
-        providers=providers,
-    )
-    analyser.prepare(0, det_size=(640, 640))
-    return analyser
+
+    def load(model: Any, file: str) -> Any:
+        path = str(directory / file)
+        return model(path, onnxruntime.InferenceSession(path, options, providers))
+
+    detector = load(SCRFD, "det_10g.onnx")
+    detector.prepare(0, input_size=(640, 640))
+    landmarks = load(Landmark, "2d106det.onnx")
+    return detector, landmarks, load(ArcFaceONNX, "w600k_r50.onnx")
 
 
 def detect_faces(rgb: np.ndarray, device: str) -> list[Any]:
     """InsightFace faces: bbox, det_score, landmark_2d_106, normed_embedding."""
-    return face_analyser(device).get(np.ascontiguousarray(rgb[:, :, ::-1]))
+    detector, landmarks, recogniser = face_models(device)
+    bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+    boxes, points = detector.detect(bgr)
+    found = [
+        Face(bbox=box[:4], kps=kps, det_score=box[4])
+        for box, kps in zip(boxes, points, strict=True)
+    ]
+    for face in found:
+        landmarks.get(bgr, face)
+    if found:
+        # recognition takes half the time per face in one batch
+        crops = [
+            face_align.norm_crop(bgr, face.kps, recogniser.input_size[0])
+            for face in found
+        ]
+        for face, embedding in zip(found, recogniser.get_feat(crops), strict=True):
+            face.embedding = embedding
+    return found

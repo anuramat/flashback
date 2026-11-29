@@ -85,6 +85,7 @@ def fake_models(
     if "slow" not in request.keywords:
         from flashback import models
 
+        monkeypatch.setattr(models, "thumbnail", lambda image: image)
         monkeypatch.setattr(models, "embed_image", embed_image)
         monkeypatch.setattr(models, "embed_text", embed_text)
         monkeypatch.setattr(models, "detect_faces", detect_faces)

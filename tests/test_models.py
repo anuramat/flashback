@@ -6,6 +6,7 @@ Downloads the weights on first use.
 from pathlib import Path
 
 import insightface
+import numpy as np
 import pytest
 from conftest import BLUE, GREEN, RED, Run, jpeg
 from PIL import Image
@@ -27,6 +28,14 @@ def test_accelerator_agrees_with_cpu() -> None:
     text = "a group of people"
     assert models.embed_text(text, device) @ models.embed_text(text, "cpu") > 0.999
     assert models.embed_image(image, device) @ models.embed_text(text, "cpu") > 0.05
+
+
+def test_thumbnail_is_what_the_processor_makes() -> None:
+    image = Image.open(GROUP)
+    assert np.array_equal(
+        models.embed_image(models.thumbnail(image), "cpu"),
+        models.embed_image(image, "cpu"),
+    )
 
 
 # acceptance criterion 11

@@ -1,7 +1,11 @@
 import hashlib
 import io
+import os
 import shutil
 import sqlite3
+import threading
+from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 
 import numpy as np
@@ -305,6 +309,83 @@ def test_bumped_producer_recomputes_one_output(
     assert run("scan", photos)["computed"] == 3
     assert computed == ["focus"] * 3
     assert run("info", photos) == before
+
+
+def test_bumped_model_recomputes_one_output(
+    run: Run, photos: Path, computed: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shoot(photos)
+    run("scan", photos)
+    before = run("info", photos)
+    monkeypatch.setitem(store.PRODUCERS, "faces", "faces-buffalo_l@2")
+    computed.clear()
+    assert run("scan", photos)["computed"] == 3
+    assert computed == ["faces"] * 3
+    assert run("info", photos) == before
+
+
+def test_ahead() -> None:
+    drawn = []
+
+    def items() -> Iterator[int]:
+        for item in range(5):
+            drawn.append(item)
+            yield item
+
+    assert [(item, len(drawn)) for item in scan.ahead(items(), 2)] == [
+        (0, 3),
+        (1, 4),
+        (2, 5),
+        (3, 5),
+        (4, 5),
+    ]
+    assert list(scan.ahead([1], 2)) == [1]
+    assert list(scan.ahead([], 2)) == []
+
+
+def test_photos_loaded_ahead_keep_their_outputs(run: Run, photos: Path) -> None:
+    count = 3 * scan.WORKERS
+    paths = [
+        jpeg(photos / f"{i:02}.jpg", Image.new("RGB", (64 + i, 48), (20 * i, 128, 0)))
+        for i in range(count)
+    ]
+    assert run("scan", photos)["computed"] == count
+    for i, path in enumerate(paths):
+        (record,) = store.records([str(path)])[0]
+        # a worker thread computed the one, the main thread the other
+        assert record.outputs["meta"]["width"] == 64 + i
+        assert np.array_equal(
+            record.outputs["embedding"],
+            embed_image(Image.open(path), "cpu").astype("<f2"),
+        )
+
+
+def test_only_the_main_thread_runs_models(
+    run: Run, photos: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads = defaultdict(set)
+
+    def record(name: str) -> None:
+        function = getattr(models, name)
+
+        def recorded(*args: object) -> object:
+            threads[name].add(threading.current_thread())
+            return function(*args)
+
+        monkeypatch.setattr(models, name, recorded)
+
+    for name in ("thumbnail", "embed_image", "detect_faces"):
+        record(name)
+    shoot(photos, 2 * scan.WORKERS)
+    run("scan", photos)
+    main = threading.main_thread()
+    assert threads["embed_image"] == threads["detect_faces"] == {main}
+    # what the models take is prepared ahead
+    assert threads["thumbnail"] and main not in threads["thumbnail"]
+
+
+def test_idle_openmp_threads_sleep() -> None:
+    assert os.environ["OMP_WAIT_POLICY"] == "passive"
 
 
 def test_exposure(run: Run, photos: Path) -> None:

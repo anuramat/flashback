@@ -4,8 +4,12 @@ import argparse
 import base64
 import io
 import sys
+import threading
 import traceback
-from collections.abc import Callable
+from collections import deque
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from functools import cache, cached_property
 from typing import Any
 
@@ -38,11 +42,18 @@ ORIENTATIONS = {
     8: Image.Transpose.ROTATE_90,
 }
 GRID = 16
+WORKERS = 4  # threads loading photos ahead of the models
+EXIFTOOL = threading.Lock()  # its process answers one thread at a time
 
 
 @cache
 def exiftool() -> ExifToolHelper:
     return ExifToolHelper(common_args=["-b", "-d", "%Y-%m-%dT%H:%M:%S%3f"])
+
+
+def read(*arguments: str) -> dict[str, Any]:
+    with EXIFTOOL:
+        return exiftool().execute_json(*arguments)[0]
 
 
 class Photo:
@@ -53,7 +64,7 @@ class Photo:
 
     @cached_property
     def tags(self) -> dict[str, Any]:
-        return exiftool().execute_json(*TAGS, self.path)[0]
+        return read(*TAGS, self.path)
 
     @cached_property
     def image(self) -> Image.Image:
@@ -61,7 +72,7 @@ class Photo:
         if self.tags["FileType"] == "JPEG":
             source = self.path
         else:
-            previews = exiftool().execute_json(*PREVIEWS, self.path)[0]
+            previews = read(*PREVIEWS, self.path)
             del previews["SourceFile"]
             # binary values arrive as "base64:..."
             largest = max(previews.values(), key=len)
@@ -69,6 +80,10 @@ class Photo:
         image = Image.open(source).convert("RGB")
         orientation = ORIENTATIONS.get(self.tags.get("Orientation", 1))
         return image if orientation is None else image.transpose(orientation)
+
+    @cached_property
+    def thumbnail(self) -> Image.Image:
+        return models.thumbnail(self.image)
 
     # The image statistics are computed on the CPU whatever the device: it
     # is fast enough, and the values do not depend on the GPU.
@@ -106,7 +121,7 @@ def meta(photo: Photo) -> dict[str, Any]:
 
 
 def embedding(photo: Photo) -> np.ndarray:
-    return models.embed_image(photo.image, photo.device).astype("<f2")
+    return models.embed_image(photo.thumbnail, photo.device).astype("<f2")
 
 
 def focus(photo: Photo) -> float:
@@ -119,8 +134,8 @@ def focus(photo: Photo) -> float:
 def exposure(photo: Photo) -> dict[str, float]:
     brightest = photo.pixels.amax(dim=2)
     return {
-        "clip_high": (brightest >= 254).float().mean().item(),
-        "clip_low": (brightest <= 1).float().mean().item(),
+        "clip_high": (brightest >= 254).count_nonzero().item() / brightest.numel(),
+        "clip_low": (brightest <= 1).count_nonzero().item() / brightest.numel(),
         "median": photo.luma.median().item() / 255,
     }
 
@@ -150,30 +165,74 @@ PRODUCE: dict[str, Callable[[Photo], Any]] = {
 }
 
 
+# The producers that run a model, which only the main thread does, and what
+# the worker threads have ready for each of them.
+INPUTS: dict[str, Callable[[Photo], Any]] = {
+    "embedding": lambda photo: photo.thumbnail,
+    "faces": lambda photo: (photo.pixels, photo.laplacian),
+}
+
+
+def load(path: str, device: str) -> tuple[str, Photo, dict[str, Any]]:
+    """A photo's fingerprint, the inputs of its models and its other outputs."""
+    fingerprint = store.fingerprint(path)
+    with closing(store.cache()) as db:  # connections are not shared by threads
+        missing = store.PRODUCERS.keys() - store.load(db, fingerprint).keys()
+    photo = Photo(path, device)
+    for name in missing & INPUTS.keys():
+        INPUTS[name](photo)
+    return (
+        fingerprint,
+        photo,
+        {name: PRODUCE[name](photo) for name in missing - INPUTS.keys()},
+    )
+
+
+def ahead[T](items: Iterable[T], count: int) -> Iterator[T]:
+    """The items, each drawn `count` items before it is yielded."""
+    drawn: deque[T] = deque()
+    for item in items:
+        drawn.append(item)
+        if len(drawn) > count:
+            yield drawn.popleft()
+    yield from drawn
+
+
 def scan(args: argparse.Namespace) -> dict[str, Any]:
     db = store.cache()
     device = args.device or models.default_device()
     paths = list(store.expand(args.paths))
     computed = current = unsupported = 0
     failed = []
-    for number, path in enumerate(paths, 1):
-        print(f"[{number}/{len(paths)}] {path}", file=sys.stderr)
-        if not store.supported(path):
-            unsupported += 1
-            continue
-        try:
-            fingerprint = store.fingerprint(path)
-            missing = store.PRODUCERS.keys() - store.load(db, fingerprint).keys()
-            photo = Photo(path, device)
-            with db:  # a photo is committed when done
-                for name in missing:
-                    store.save(db, fingerprint, name, PRODUCE[name](photo))
-        except Exception:
-            traceback.print_exc()
-            failed.append(path)
-        else:
-            computed += bool(missing)
-            current += not missing
+    # exiftool dies with the thread that started it, hence not a worker thread
+    with exiftool(), ThreadPoolExecutor(WORKERS) as pool:
+        jobs = ahead(
+            (
+                pool.submit(load, path, device) if store.supported(path) else None
+                for path in paths
+            ),
+            WORKERS,
+        )
+        for number, (path, job) in enumerate(zip(paths, jobs, strict=True), 1):
+            print(f"[{number}/{len(paths)}] {path}", file=sys.stderr)
+            if job is None:
+                unsupported += 1
+                continue
+            try:
+                fingerprint, photo, outputs = job.result()
+                # read again: an identical copy may have been committed meanwhile
+                missing = store.PRODUCERS.keys() - store.load(db, fingerprint).keys()
+                for name in missing & INPUTS.keys():
+                    outputs[name] = PRODUCE[name](photo)
+                with db:  # a photo is committed when done
+                    for name in missing:
+                        store.save(db, fingerprint, name, outputs[name])
+            except Exception:
+                traceback.print_exc()
+                failed.append(path)
+            else:
+                computed += bool(missing)
+                current += not missing
     return {
         "computed": computed,
         "current": current,

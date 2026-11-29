@@ -8,6 +8,7 @@ dependencies = [
     "insightface",
     "numpy",
     "onnxruntime",
+    "opencv-python",
     "pillow",
     "pyexiftool",
     "scipy",
