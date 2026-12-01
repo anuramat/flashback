@@ -28,10 +28,8 @@ leaves rating to darktable. Faces are labelled in the
 - The face labelling window:
   - opening the whole library at once needs faster grouping in
     `flashback`;
-  - making the crops during `scan` would show them at once, at the
-    cost of a larger store, a derived output and a rescan;
   - the constants: 256 pixels and the factor 1.5 of a crop, 2048
-    pixels of a preview, 32 faces per `crops` call.
+    pixels of a preview, 4 faces per `crops` call.
 
 ## Gaps
 

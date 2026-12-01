@@ -1,4 +1,5 @@
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -21,8 +22,6 @@ from conftest import (
 from PIL import Image
 
 from flashback import pictures, store
-
-pytestmark = pytest.mark.usefixtures("cache_home")
 
 
 def shows(file: str | None, point: tuple[int, int], colour: tuple[int, ...]) -> bool:
@@ -130,6 +129,7 @@ def test_crops_are_made_once(
     a = jpeg(photos / "a.jpg", halves(RED, GREEN))
     b = jpeg(photos / "b.jpg", halves(GREEN, BLUE))
     run("scan", photos)
+    shutil.rmtree(cache_home / "crops")  # made by the scan
     faces = [f"{a}#0", f"{b}#1", f"{a}#1", f"{b}#0"]
     files = pictures.crops(faces)
     assert len(set(files)) == 4 and None not in files
@@ -144,6 +144,33 @@ def test_crops_are_made_once(
     assert stamps(files)[:2] == before[:2] and stamps(files)[3] == before[3]
     assert decoded[2:] == [str(a)]
     assert len(os.listdir(cache_home / "crops")) == 4
+
+
+def test_scan_makes_the_crops(
+    run: Run, photos: Path, decoded: list[str], cache_home: Path
+) -> None:
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    b = jpeg(photos / "b.jpg", halves(BLUE, BLACK))
+    run("scan", photos)
+    made = sorted(os.listdir(cache_home / "crops"))
+    files = pictures.crops([f"{a}#0", f"{a}#1", f"{b}#0"])
+    assert decoded == [] and sorted(Path(file).name for file in files if file) == made
+    assert shows(files[0], (128, 128), RED) and shows(files[2], (128, 128), BLUE)
+    # a rescan computes nothing and makes no crop
+    os.remove(files[0])  # type: ignore[arg-type]
+    run("scan", photos)
+    assert len(os.listdir(cache_home / "crops")) == 2
+
+
+def test_decoding_makes_the_crops_of_every_face(
+    run: Run, photos: Path, decoded: list[str], cache_home: Path
+) -> None:
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    run("scan", photos)
+    shutil.rmtree(cache_home / "crops")
+    pictures.crops([f"{a}#0"])
+    (second,) = pictures.crops([f"{a}#1"])
+    assert decoded == [str(a)] and shows(second, (128, 128), GREEN)
 
 
 def test_identical_copies_share_their_crops(run: Run, photos: Path) -> None:

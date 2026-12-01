@@ -7,7 +7,7 @@ from typing import Any, NamedTuple
 
 from flashback import pictures, query
 
-BATCH = 32  # faces per crops call
+BATCH = 4  # faces per crops call: few, so that crops show as they are made
 
 
 class Face(NamedTuple):

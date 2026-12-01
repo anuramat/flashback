@@ -29,8 +29,6 @@ from flashback import pictures, query
 from flashback_faces import session as sessions
 from flashback_faces.session import Action, Session
 
-pytestmark = pytest.mark.usefixtures("cache_home")
-
 
 @pytest.fixture
 def shoot(run: Run, photos: Path) -> Path:
@@ -430,6 +428,7 @@ def test_crops_are_asked_for_in_order(
     def wanted(*visible: str) -> list[str]:
         return [Path(face).name for face in session.wanted(visible)]
 
+    monkeypatch.setattr(sessions, "BATCH", 32)  # every face
     # the faces visible in the grid, the rest of the row, those of the sidebar,
     # then every other face
     assert wanted(f"{shoot / 'b.jpg'}#0") == [
@@ -462,7 +461,7 @@ def test_crops_are_asked_for_in_order(
 
 
 def test_batch_size() -> None:
-    assert sessions.BATCH == 32
+    assert sessions.BATCH == 4
 
 
 def test_crops_arrive(shoot: Path, cache_home: Path) -> None:

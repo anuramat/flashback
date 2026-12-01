@@ -74,7 +74,11 @@ files, one per face in order.
   to delete.
 - A file that exists is not made again. A file is written under another
   name and renamed, so a file under its final name is complete.
-- A photo is decoded at most once per call.
+- A photo is decoded at most once per call, and decoding it makes the
+  crops of all its faces.
+- `scan` makes the crops of a photo when it computes its `faces`; a
+  call finds them made unless they were deleted or the photo was
+  scanned before scans made them.
 - An entry is `None` when the crop cannot be made: the photo has no
   current `faces` output, the index does not exist, or the photo cannot
   be decoded. The reason is logged and the other crops are still made.
@@ -164,10 +168,10 @@ returns to the grid with the selection unchanged.
 
 The window shows the files that `crops` returns.
 
-- Crops are requested in the background, 32 faces per call and one call
-  at a time: first the faces visible in the grid, then the rest of the
-  selected row, then the faces shown in the sidebar, then every other
-  face of the listing. The order is decided anew before each call.
+- Crops are requested in the background, 4 faces per call, so that
+  they show as they are made, and one call at a time: first the faces
+  visible in the grid, then the rest of the selected row, then the
+  faces shown in the sidebar, then every other face of the listing. The order is decided anew before each call.
 - A face whose crop has not arrived shows an empty square. A `None`
   entry shows a broken-image icon and is not requested again until the
   next refresh.
@@ -241,8 +245,9 @@ hand.
 
 ## Known limitations
 
-- A crop needs its photo decoded once, about 0.1 s per photo on one
-  thread. A large group fills in over several seconds the first time.
+- A crop that `scan` did not make needs its photo decoded once, about
+  0.1 s per photo on one thread. A large group fills in over several
+  seconds the first time.
 - Every action recomputes the listing: about 0.02 s with 600 unnamed
   faces, 0.9 s with 4,000, 14 s with 15,000.
 - Suggested faces are not ordered by how sure the match is; `people`

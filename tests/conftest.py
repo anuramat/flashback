@@ -100,7 +100,7 @@ def photos(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.fixture
+@pytest.fixture(autouse=True)
 def cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Where crops and previews go, outside the photo directory."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))

@@ -126,11 +126,10 @@ def load(path: str, device: str) -> tuple[str, Photo, dict[str, Any]]:
     photo = Photo(path, device)
     for name in missing & INPUTS.keys():
         INPUTS[name](photo)
-    return (
-        fingerprint,
-        photo,
-        {name: PRODUCE[name](photo) for name in missing - INPUTS.keys()},
-    )
+    outputs = {name: PRODUCE[name](photo) for name in missing - INPUTS.keys()}
+    if "faces" in outputs:  # while the photo is decoded, for the window
+        pictures.save_crops(photo.image, fingerprint, outputs["faces"]["box"].tolist())
+    return fingerprint, photo, outputs
 
 
 def ahead[T](items: Iterable[T], count: int) -> Iterator[T]:

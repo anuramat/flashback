@@ -6,7 +6,6 @@ import os
 import sys
 import tempfile
 import threading
-from collections import defaultdict
 from functools import cache, cached_property
 from pathlib import Path
 from typing import Any
@@ -16,7 +15,6 @@ from exiftool import ExifToolHelper
 from PIL import Image
 
 from flashback import store
-from flashback.faces import locate
 
 TAGS = [
     "-FileType",
@@ -98,28 +96,42 @@ def crop(image: Image.Image, box: list[float]) -> Image.Image:
     return square.resize((CROP_SIDE, CROP_SIDE))
 
 
+def crop_file(fingerprint: str, box: list[float]) -> Path:
+    corners = "-".join(str(round(fraction * 10000)) for fraction in box)
+    return store.cache_home() / "crops" / f"{fingerprint}-{corners}.jpg"
+
+
+def save_crops(image: Image.Image, fingerprint: str, boxes: list[list[float]]) -> None:
+    """Makes the crops of the faces of a photo that are missing."""
+    for box in boxes:
+        if not (file := crop_file(fingerprint, box)).exists():
+            write(crop(image, box), file)
+
+
 def crops(faces: list[str]) -> list[str | None]:
-    """A picture of each face, written PATH#INDEX: its file, or None if it has none."""
+    """A picture of each face, written PATH#INDEX: its file, or None if it has none.
+
+    Decoding a photo makes the crops of all its faces.
+    """
     cache = store.cache()
     files: list[Path | None] = []
-    missing = defaultdict(list)  # path -> (box, file) of the crops to make
+    missing = {}  # path -> fingerprint and boxes of a photo with crops to make
     for face in faces:
+        path, _, index = face.rpartition("#")
         try:
-            fingerprint, box = locate(cache, face)
+            fingerprint = store.fingerprint(path)
+            boxes = store.load(cache, fingerprint)["faces"]["box"].tolist()
+            file = crop_file(fingerprint, boxes[int(index)])
         except Exception as error:
             print(f"{face}: {error!r}", file=sys.stderr)
             files.append(None)
             continue
-        corners = "-".join(str(round(fraction * 10000)) for fraction in box)
-        file = store.cache_home() / "crops" / f"{fingerprint}-{corners}.jpg"
         files.append(file)
         if not file.exists():
-            missing[face.rpartition("#")[0]].append((box, file))
-    for path, wanted in missing.items():  # each photo is decoded once
+            missing[path] = fingerprint, boxes
+    for path, (fingerprint, boxes) in missing.items():  # each photo is decoded once
         try:
-            image = Photo(path).image
-            for box, file in wanted:
-                write(crop(image, box), file)
+            save_crops(Photo(path).image, fingerprint, boxes)
         except Exception as error:
             print(f"{path}: {error!r}", file=sys.stderr)
     return [str(file) if file and file.exists() else None for file in files]

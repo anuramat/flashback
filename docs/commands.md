@@ -23,6 +23,8 @@ default the GPU if PyTorch finds one.
   running it again.
 - A photo that fails is reported and does not stop the scan; the exit
   status is then non-zero.
+- When it computes `faces`, it also makes the crops of the faces for
+  the [window](window.md), so that the window shows them at once.
 - Progress goes to stderr. The JSON summary counts photos computed,
   already current and failed, and lists the failed paths.
 
