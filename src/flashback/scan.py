@@ -146,23 +146,14 @@ def ahead[T](items: Iterable[T], count: int) -> Iterator[T]:
 def scan(paths: list[str], device: str | None = None) -> dict[str, Any]:
     db = store.cache()
     device = device or models.default_device()
-    paths = list(store.expand(paths))
-    computed = current = unsupported = 0
+    paths = list(filter(store.supported, store.expand(paths)))
+    computed = current = 0
     failed = []
     # exiftool dies with the thread that started it, hence not a worker thread
     with exiftool(), ThreadPoolExecutor(WORKERS) as pool:
-        jobs = ahead(
-            (
-                pool.submit(load, path, device) if store.supported(path) else None
-                for path in paths
-            ),
-            WORKERS,
-        )
+        jobs = ahead((pool.submit(load, path, device) for path in paths), WORKERS)
         for number, (path, job) in enumerate(zip(paths, jobs, strict=True), 1):
             print(f"[{number}/{len(paths)}] {path}", file=sys.stderr)
-            if job is None:
-                unsupported += 1
-                continue
             try:
                 fingerprint, photo, outputs = job.result()
                 # read again: an identical copy may have been committed meanwhile
@@ -181,7 +172,6 @@ def scan(paths: list[str], device: str | None = None) -> dict[str, Any]:
     return {
         "computed": computed,
         "current": current,
-        "unsupported": unsupported,
         "failed": len(failed),
         "failed_paths": failed,
     }

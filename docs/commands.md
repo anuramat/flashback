@@ -24,7 +24,7 @@ default the GPU if PyTorch finds one.
 - A photo that fails is reported and does not stop the scan; the exit
   status is then non-zero.
 - Progress goes to stderr. The JSON summary counts photos computed,
-  already current, unsupported and failed, and lists the failed paths.
+  already current and failed, and lists the failed paths.
 
 ## `flashback info PATH...`
 

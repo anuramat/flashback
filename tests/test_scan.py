@@ -140,12 +140,20 @@ def test_scan_summary(run: Run, photos: Path) -> None:
     assert summary == {
         "computed": 3,
         "current": 0,
-        "unsupported": 1,
         "failed": 1,
         "failed_paths": [str(photos / "broken.jpg")],
     }
     # the failed photo stored nothing
     assert run("info", photos / "broken.jpg")[0].keys() == {"path", "fingerprint"}
+
+
+def test_progress_is_of_photos_only(
+    photos: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    first, second = shoot(photos, 2)
+    (photos / "0.xmp").write_text("a sidecar")
+    scan.scan([str(photos)])
+    assert capsys.readouterr().err.splitlines() == [f"[1/2] {first}", f"[2/2] {second}"]
 
 
 def test_scan_failure_does_not_stop(run: Run, photos: Path) -> None:
@@ -190,7 +198,6 @@ def test_second_scan_computes_nothing(
     assert run("scan", photos) == {
         "computed": 0,
         "current": 3,
-        "unsupported": 0,
         "failed": 0,
         "failed_paths": [],
     }
@@ -205,7 +212,6 @@ def test_identical_copies_share_a_record(
     assert run("scan", photos) == {
         "computed": 1,
         "current": 1,
-        "unsupported": 0,
         "failed": 0,
         "failed_paths": [],
     }

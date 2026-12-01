@@ -38,7 +38,7 @@ analysis. All boxes and sizes refer to this oriented image, the
 *analysed image*.
 
 Files named `.jpg`, `.jpeg` or `.nef`, in any case, are photos. Other
-files are skipped and counted as unsupported.
+files are ignored.
 
 ## Known limitations
 
