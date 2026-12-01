@@ -81,7 +81,7 @@
           };
         in
         {
-          devshells.default = mkShell rocmPkgs;
+          devshells.rocm = mkShell rocmPkgs;
           devshells.cuda = mkShell cudaPkgs;
 
           treefmt.config = {
