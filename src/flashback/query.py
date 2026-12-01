@@ -184,6 +184,24 @@ def names() -> list[str]:
     return sorted(name for (name,) in rows)
 
 
+def likeness(image: str, paths: list[str]) -> dict[str, float]:
+    """The cosine similarity of each face of the set to the largest face of an image.
+
+    Runs the face models on the image, which need not be scanned; stores nothing.
+    """
+    from flashback import models, pictures
+
+    found = models.detect_faces(np.asarray(pictures.Photo(image).image))
+    if not found:
+        raise LookupError(f"no face in {image}")
+    sought = max(found, key=lambda face: faces.area(face.bbox)).normed_embedding
+    return {
+        f"{path}#{index}": similarity(face["embedding"], sought)
+        for path, _, outputs in store.records(paths, "faces")[0]
+        for index, face in enumerate(outputs["faces"])
+    }
+
+
 def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]:
     cache, state = store.cache(), store.state()
     with state:

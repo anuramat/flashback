@@ -1,4 +1,7 @@
-"""A window on the faces of a set: name groups, confirm, reject and correct names."""
+"""A window on the faces of a set: name groups, confirm, reject and correct names.
+
+It also finds a person by an image of their face.
+"""
 
 import argparse
 import queue
@@ -88,6 +91,9 @@ class Window(Gtk.ApplicationWindow):
             bar.append(button)
             self.buttons.append((button, action))
             self.keys[key] = action
+        self.find = Gtk.Button()
+        self.find.connect("clicked", self.find_face)
+        bar.append(self.find)
 
         self.faces = Gtk.MultiSelection(model=Gtk.StringList())
         self.faces.connect("selection-changed", self.select)
@@ -159,7 +165,10 @@ class Window(Gtk.ApplicationWindow):
 
     def crop(self, side: int = CROP) -> Gtk.Widget:
         image = Gtk.Image(
-            pixel_size=side, css_classes=["crop"], halign=Gtk.Align.CENTER
+            pixel_size=side,
+            css_classes=["crop"],
+            halign=Gtk.Align.CENTER,
+            valign=Gtk.Align.CENTER,  # a row of three lines is taller than its crop
         )
         image.set_size_request(side, side)
         return image
@@ -233,6 +242,8 @@ class Window(Gtk.ApplicationWindow):
         if self.session.running and self.entry.get_focus_child():
             self.set_focus(None)  # an entry that turns insensitive keeps blinking
         self.entry.set_sensitive(not self.session.running)
+        self.find.set_label("End search" if self.session.likeness else "Find face...")
+        self.find.set_sensitive(not self.session.running)
         self.status.set_label(self.session.status)
 
     def show_listing(self) -> None:
@@ -274,6 +285,21 @@ class Window(Gtk.ApplicationWindow):
     def enter(self, entry: Gtk.Entry) -> None:
         self.act(self.session.enter(entry.get_text()))
 
+    def find_face(self, *_: Any) -> None:
+        """Ends the face search, or starts one with an image the user picks."""
+        if self.session.likeness:
+            self.act(self.session.search(None))
+        else:
+            dialog = Gtk.FileDialog(title="Image of the face to find")
+            dialog.open(self, None, self.search)
+
+    def search(self, dialog: Gtk.FileDialog, result: Gio.AsyncResult) -> None:
+        try:
+            file = cast(Gio.File, dialog.open_finish(result))
+        except GLib.Error:  # dismissed
+            return
+        self.act(self.session.search(file.get_path()))
+
     def view(self, _grid: Gtk.GridView, position: int) -> None:
         face = self.session.rows[self.session.position].faces[position]
         self.start(self.session.view(face), partial(self.show_photo, face))
@@ -311,9 +337,14 @@ class Window(Gtk.ApplicationWindow):
             self.act(self.keys[key]())
         return key in self.keys
 
-    def key(self, _controller: Any, key: int, _code: int, _state: Any) -> bool:
+    def key(
+        self, _controller: Any, key: int, _code: int, state: Gdk.ModifierType
+    ) -> bool:
         if key == Gdk.KEY_F5:
             self.start(Action())
+        elif key == Gdk.KEY_f and state & Gdk.ModifierType.CONTROL_MASK:
+            if self.find.get_sensitive():
+                self.find_face()
         elif key != Gdk.KEY_Escape:
             return False
         elif self.stack.get_visible_child_name() == "photo":

@@ -20,14 +20,18 @@ class Face(NamedTuple):
 class Row(NamedTuple):
     name: str | None  # of a person; None for a group
     faces: list[Face]  # as the grid shows them
+    likeness: float | None = None  # of its most alike face, during a face search
 
     @property
     def caption(self) -> str:
-        count = f"{len(self.faces)} face" + "s" * (len(self.faces) != 1)
-        if self.name is None:
-            return count
-        suggested = sum(not face.labelled for face in self.faces)
-        return f"{self.name}\n{count}" + (f", {suggested} suggested" * bool(suggested))
+        lines = [f"{len(self.faces)} face" + "s" * (len(self.faces) != 1)]
+        if self.name is not None:
+            suggested = sum(not face.labelled for face in self.faces)
+            lines[0] += f", {suggested} suggested" * bool(suggested)
+            lines.insert(0, self.name)
+        if self.likeness is not None:
+            lines.append(f"likeness {self.likeness:.2f}")
+        return "\n".join(lines)
 
     @property
     def face(self) -> Face:
@@ -42,6 +46,7 @@ class Action(NamedTuple):
     question: str = ""  # to be confirmed before anything is done
     renamed: str | None = None  # the name the call gives the selected person
     refresh: bool = True  # False: the listing is refreshed only if the call fails
+    search: bool = False  # the call returns the likeness of the faces, or none of it
 
 
 class Outcome(NamedTuple):
@@ -53,11 +58,16 @@ class Outcome(NamedTuple):
     error: str  # of the call or else of the refresh, if one failed
 
 
-def rows(listing: dict[str, Any]) -> list[Row]:
-    """The people of a listing, then its groups."""
+def rows(
+    listing: dict[str, Any], likeness: dict[str, float] | None = None
+) -> list[Row]:
+    """The people of a listing, then its groups; with a likeness, the most alike first.
+
+    A face without a likeness, scanned since the search, is the least alike.
+    """
     found = [(person["name"], person["faces"]) for person in listing["named"]]
     found += [(None, group) for group in listing["unnamed"]]
-    return [
+    shown = [
         Row(
             name,
             sorted(  # the suggested faces first
@@ -75,6 +85,14 @@ def rows(listing: dict[str, Any]) -> list[Row]:
         )
         for name, faces in found
     ]
+    if not likeness:
+        return shown
+
+    def alike(row: Row) -> float:
+        return max(likeness.get(face.id, -1.0) for face in row.faces)
+
+    ranked = sorted(shown, key=alike, reverse=True)
+    return [row._replace(likeness=alike(row)) for row in ranked]
 
 
 def people(shown: list[Row]) -> list[str]:
@@ -116,6 +134,8 @@ class Session:
         self.selected: list[Face] = []  # in the grid
         # face -> the file of its crop, None if it cannot be made
         self.crops: dict[str, str | None] = {}
+        # face -> its similarity to the face searched for; empty when none is
+        self.likeness: dict[str, float] = {}
         self.running = 0  # actions started and not shown yet
 
     @property
@@ -161,6 +181,13 @@ class Session:
             return None
         return Action(partial(query.unlabel, [face.id for face in self.selected]))
 
+    def search(self, image: str | None) -> Action | None:
+        """Face search for the largest face of an image; without one, its end."""
+        if self.running:
+            return None
+        call = partial(query.likeness, image, self.paths) if image else dict
+        return Action(call, search=True)
+
     def view(self, face: Face) -> Action:
         """The file to show the photo of a face from."""
         return Action(partial(pictures.preview, face.path), refresh=False)
@@ -174,17 +201,25 @@ class Session:
         """Ends an action: takes in what the worker thread handed back."""
         self.running -= 1
         self.error = outcome.error
+        if outcome.action.search:
+            self.likeness = outcome.value or {}
         if not outcome.listing:
             return
         listing, self.names = outcome.listing
-        new, old = rows(listing), self.row
-        if old and old.name is None:
-            # the group at the same position among the groups, or the last row
-            position = self.position - len(people(self.rows)) + len(people(new))
+        new, old = rows(listing, self.likeness), self.row
+        if outcome.action.search:
+            position = 0
+        elif old and old.name is None:
+            # the group at the same position among the groups, or the last one;
+            # the last row if there is no group
+            ahead = sum(row.name is None for row in self.rows[: self.position])
+            groups = [at for at, row in enumerate(new) if row.name is None]
+            position = (groups[ahead:] or groups[-1:] or [len(new) - 1])[0]
         else:
             # the person of the same name, or the row at the same position
             name = outcome.action.renamed or (old and old.name)
-            position = people(new).index(name) if name in people(new) else self.position
+            names = [row.name for row in new]
+            position = names.index(name) if name in people(new) else self.position
         self.rows, self.unscanned = new, len(listing["unscanned"])
         self.choose(max(min(position, len(new) - 1), 0))
         # what could not be made is asked for again

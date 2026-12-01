@@ -14,6 +14,7 @@ from conftest import BLUE, GREEN, RED, Run, jpeg
 from PIL import Image
 
 from flashback import models
+from flashback.query import likeness
 
 pytestmark = pytest.mark.slow
 
@@ -119,3 +120,19 @@ def test_faces_of_real_people(run: Run, photos: Path) -> None:
     (other,) = (f for f in alice["faces"] if not f["labelled"])
     run("label", "--not", "Alice", f"{other['path']}#{other['face']}")
     assert len(run("people", photos)["named"][0]["faces"]) == 1
+
+
+def test_likeness_of_real_people(run: Run, photos: Path, tmp_path: Path) -> None:
+    group = Image.open(GROUP)
+    full = jpeg(photos / "full.jpg", group)
+    run("scan", "--device", "cpu", photos)
+    # the three people on the left, slightly larger, in an image that is not scanned
+    left = group.crop((0, 0, group.width // 2, group.height))
+    left = left.resize((left.width * 5 // 4, left.height * 5 // 4))
+    found = likeness(str(jpeg(tmp_path / "left.jpg", left)), [str(photos)])
+    assert len(found) == 6
+    # one of the three is searched for, and only that person is alike
+    (alike,) = (face for face, value in found.items() if value > 0.45)
+    assert found[alike] > 0.8
+    box = run("info", full)[0]["faces"][int(alike.rpartition("#")[2])]["box"]
+    assert box[2] < 0.5

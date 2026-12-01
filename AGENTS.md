@@ -29,7 +29,9 @@ functions behind the commands directly.
    depend on any model or model version.
 5. `scan` is the only command that runs models on photos. Every other
    command only reads stored output; `search` additionally runs the text
-   model on the query string.
+   model on the query string. The window's face search runs the face
+   models on its query image through `query.likeness`, which is not a
+   command, and stores nothing.
 6. Commands other than `scan` and `search` MUST NOT import PyTorch or
    any model library, and SHOULD answer for one photo in under 200 ms.
 7. The `flashback` package MUST NOT import the window's package or GTK.

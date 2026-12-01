@@ -15,6 +15,7 @@ from conftest import (
     RED,
     Run,
     angle,
+    detect_faces,
     face,
     halves,
     jpeg,
@@ -494,6 +495,153 @@ def test_failing_crops_call(shoot: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert sessions.crops(["a#0", "b#1"]) == {"a#0": None, "b#1": None}
 
 
+# window criterion 17
+def test_likeness(
+    shoot: Path, tmp_path: Path, cache_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from flashback import models  # not at the top: PyTorch may be unimportable
+
+    def likeness(image: Path) -> dict[str, float]:
+        found = query.likeness(str(image), [str(shoot)])
+        return {Path(face).name: round(value, 2) for face, value in found.items()}
+
+    put(shoot / "e.jpg")  # not scanned: it has no faces to compare
+    # an image that is neither of the set nor scanned
+    image = jpeg(tmp_path / "selfie.jpg", halves(BLACK, RED))
+    stored = snapshot(cache_home)
+    assert likeness(image) == {
+        "a.jpg#0": 1,
+        "a.jpg#1": 0,
+        "b.jpg#0": 0,
+        "b.jpg#1": 1,
+        "c.jpg#0": 1,
+        "c.jpg#1": 0,
+    }
+    # nothing is stored for it
+    assert snapshot(cache_home) == stored
+    assert query.info([str(image)])[0].keys() == {"path", "fingerprint"}
+    # a RAW file is searched by its preview
+    nef = raw(tmp_path / "selfie.nef", [jpeg_bytes(halves(GREEN, BLACK))])
+    assert [face for face, value in likeness(nef).items() if value == 1] == [
+        "a.jpg#1",
+        "b.jpg#0",
+    ]
+    with pytest.raises(LookupError, match="no face in "):
+        likeness(shoot / "d.jpg")
+
+    # of several faces, the largest is the one searched for
+    def left_is_small(rgb: Any) -> list[Any]:
+        left, right = detect_faces(rgb)
+        left.bbox = left.bbox / 2
+        return [left, right]
+
+    monkeypatch.setattr(models, "detect_faces", left_is_small)
+    assert likeness(shoot / "c.jpg") == {
+        "a.jpg#0": 0,
+        "a.jpg#1": 0,
+        "b.jpg#0": 0,
+        "b.jpg#1": 0,
+        "c.jpg#0": 0,
+        "c.jpg#1": 1,
+    }
+
+
+# window criterion 18
+def test_face_search(shoot: Path, tmp_path: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#1"])
+    session = opened(shoot)
+    assert [row.name for row in session.rows] == ["Alice", None, None]
+    assert [row.likeness for row in session.rows] == [None, None, None]
+    session.choose(2)
+    session.select([0])
+    # mostly blue, half as green, not red at all
+    image = jpeg(tmp_path / "selfie.jpg", halves(BLACK, (0, 128, 255)))
+    do(session, session.search(str(image)))
+    # the most alike first, people and groups alike
+    alice = ("Alice", [("b.jpg#0", False), ("a.jpg#1", True)])
+    assert shown(session) == [(None, BLUE_GROUP), alice, (None, RED_GROUP)]
+    likeness = [row.likeness for row in session.rows]
+    assert likeness == pytest.approx([0.89, 0.45, 0], abs=0.01)
+    assert [row.caption for row in session.rows] == [
+        f"1 face\nlikeness {likeness[0]:.2f}",
+        f"Alice\n2 faces, 1 suggested\nlikeness {likeness[1]:.2f}",
+        "3 faces\nlikeness 0.00",
+    ]
+    # the first row is selected, and nothing in the grid
+    assert session.position == 0 and session.selected == []
+
+    # the order holds after an action, and the selected row is found in it
+    choose(session, None, "a.jpg#0")  # the second of the groups
+    session.select([])
+    do(session, session.enter("Bob"))
+    assert [row.name for row in session.rows] == [None, "Alice", "Bob"]
+    assert session.position == 0  # fewer groups than before: the last one
+    choose(session, "Bob", "a.jpg#0")
+    do(session, session.forget())
+    assert session.position == 2  # the person of the same name
+    assert shown(session)[2] == (
+        "Bob",
+        [("a.jpg#0", False), ("b.jpg#1", True), ("c.jpg#0", True)],
+    )
+    do(session, session.enter("Alice"))  # Rename onto an existing name
+    assert [row.name for row in session.rows] == [None, "Alice"]
+    assert session.position == 1
+    choose(session, None)
+    do(session, session.enter("Carol"))
+    assert [row.name for row in session.rows] == ["Carol", "Alice"]
+    assert session.position == 1  # no group is left: the last row
+
+    # a face scanned since the search is the least alike
+    put(shoot / "e.jpg", faces=face((0, 0, 0, 1)))
+    do(session, Action())
+    assert shown(session)[2] == (None, [("e.jpg#0", False)])
+    assert session.rows[2].likeness == -1
+
+    # while an action runs, no search starts or ends
+    perform = session.start(Action())
+    assert session.search(str(image)) is None and session.search(None) is None
+    session.show(perform())
+
+    # ended: the rows of people again, the first one selected
+    do(session, session.search(None))
+    assert session.likeness == {} and session.position == 0
+    assert session.rows == sessions.rows(query.people([str(shoot)]))
+    assert [row.name for row in session.rows] == ["Alice", "Carol", None]
+
+
+def test_failing_face_search(shoot: Path, tmp_path: Path) -> None:
+    session = opened(shoot)
+    do(session, session.search(str(jpeg(tmp_path / "selfie.jpg", halves(RED, BLACK)))))
+    assert shown(session)[0] == (None, RED_GROUP) and session.rows[0].likeness
+    # an image without a face: the error is shown, and the search has ended
+    do(session, session.search(str(shoot / "d.jpg")))
+    assert session.status == f"LookupError: no face in {shoot / 'd.jpg'}"
+    assert session.likeness == {}
+    assert session.rows == sessions.rows(query.people([str(shoot)]))
+    do(session, session.search(str(tmp_path / "selfie.jpg")))
+    assert session.status == "" and session.likeness
+
+
+def test_face_search_with_a_failing_refresh(
+    shoot: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    session = opened(shoot)
+    before = shown(session)
+
+    def fail(paths: list[str]) -> Any:
+        raise OSError("no store")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(query, "people", fail)
+        image = jpeg(tmp_path / "selfie.jpg", halves(BLACK, BLUE))
+        do(session, session.search(str(image)))
+        # the window keeps what it showed
+        assert session.status == "OSError: no store" and shown(session) == before
+    do(session, Action())  # F5: the rows of the search
+    assert shown(session)[0] == (None, BLUE_GROUP)
+    assert session.rows[0].likeness == pytest.approx(1, abs=0.01)
+
+
 def session_of_every_action(shoot: Path) -> Session:
     session = opened(shoot)
     do(session, session.enter("Alice"))  # Name, a group
@@ -537,6 +685,9 @@ def test_photo_directory_is_left_unchanged(run: Run, photos: Path) -> None:
     assert shown(session)[0][0] == "Bob" and len(session.crops) == 7
     assert None not in session.crops.values()
     assert session.status == "1 photos are not scanned"
+    do(session, session.search(str(photos / "sub" / "r.nef")))  # a face search
+    assert session.status == "1 photos are not scanned"
+    assert session.rows[0].name is None and session.rows[0].likeness
     pictures.preview(str(photos / "sub" / "r.nef"))
     pictures.preview(str(photos / "sub" / "unscanned.jpg"))
     assert snapshot(photos) == before
@@ -612,5 +763,7 @@ def test_runs_without_gtk(
         run(*argv)
     session = session_of_every_action(shoot)
     assert shown(session)[0][0] == "Bob"
+    do(session, session.search(str(shoot / "c.jpg")))
+    assert session.status == "" and session.rows[0].likeness
     # and neither package imports the widgets
     assert "flashback_faces.window" not in sys.modules

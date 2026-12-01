@@ -2,7 +2,8 @@
 
 `flashback-faces PATH...` opens a window on the faces of a set. It shows
 them as `flashback people` groups them and lets the user name groups,
-confirm or reject suggested names, and correct labels.
+confirm or reject suggested names, and correct labels. A face search
+puts the person on a given image first.
 
 It is a second package in this repository, `flashback_faces`, and calls
 the functions behind the `flashback` commands directly. It is sized for
@@ -21,8 +22,8 @@ unchanged. `-` is not accepted.
 2. The window holds no state. Everything it shows comes from calls made
    in the session; it writes no file of its own, so closing and
    reopening it shows the same.
-3. The window never scans, and MUST NOT import PyTorch or any model
-   library.
+3. The window never scans. It MUST NOT import PyTorch or any model
+   library; only `likeness`, called for a face search, imports them.
 4. The `flashback` package MUST NOT import the window's package or GTK.
 
 ## Non-goals
@@ -41,6 +42,8 @@ unchanged. `-` is not accepted.
   `unnamed`.
 - **labelled face**: a face of a person with `labelled` true.
 - **suggested face**: a face of a person with `labelled` false.
+- **likeness**: the cosine similarity of a face to the face searched
+  for; of a row, the highest likeness of its faces.
 
 ## What it calls
 
@@ -55,11 +58,22 @@ unlabel(faces)
 rename(old, new)
 ```
 
-A face is written `PATH#INDEX` here as well. Three more functions are
+A face is written `PATH#INDEX` here as well. Four more functions are
 there for the window only; they are not commands.
 
 **`query.names()`** returns every name that has a positive label, as a
 list sorted as `people` sorts names.
+
+**`query.likeness(image, paths)`** returns the likeness of every face
+of the set to the largest face of `image`, as a mapping from face to
+cosine similarity.
+
+- `image` is any photo; it need not be scanned or belong to the set.
+- It runs the face models on the image, as `scan` would, and stores
+  nothing: no record, no crop. It is the only function here that
+  imports the model libraries.
+- Faces of unscanned photos are left out.
+- It raises when the image cannot be decoded or shows no face.
 
 **`pictures.crops(faces)`** makes a picture of each face and returns the
 files, one per face in order.
@@ -109,7 +123,8 @@ On start, after every action, and on `F5`, the window calls
   number of faces, the number of suggested faces if there are any, and
   the crop of the first labelled face, or of the first face if none is
   labelled. A group's row shows the number of faces and the crop of the
-  first face. On start the first row is selected.
+  first face. During a face search every row also shows its likeness.
+  On start the first row is selected.
 - **Name entry**, above the grid. It holds the person's name, or is
   empty for a group. It completes from `names()`. When a group is
   shown, it has the keyboard focus.
@@ -120,6 +135,23 @@ On start, after every action, and on `F5`, the window calls
   empty, and the error of the last action if it failed.
 
 When the listing has no faces, the grid says so.
+
+### Face search
+
+"Find face..." (button, `Ctrl+F`) asks for an image file and calls
+`likeness(image, paths)`. Until the search ends:
+
+- The rows, people and groups alike, are in the order of their
+  likeness, highest first; rows of equal likeness keep the order of the
+  listing. The grid is as without a search.
+- The order is kept through every refresh, from the one call: a face
+  scanned since has the likeness -1.
+- The button reads "End search"; it, or `Ctrl+F`, ends the search, and
+  the rows are in the order of the listing again.
+
+A search starts and ends as an action does: one at a time, followed by
+a refresh, after which the first row is selected. A search that fails
+has ended.
 
 ### Selection
 
@@ -155,7 +187,7 @@ removed; `PERSON` is the name of the selected row.
   The grid then has the keyboard focus.
 - After a refresh of a group, the selected row is the group at the same
   position among the groups; the last group if there are fewer; the
-  last person if there is no group.
+  last row if there is no group.
 
 ### Photo view
 
@@ -179,9 +211,9 @@ The window shows the files that `crops` returns.
 ### Threads
 
 No call into `flashback` runs on the GTK main thread: `people` can take
-a second and a `crops` call several. Actions, refreshes and previews
-run in order on one thread, `crops` calls on a second one, so that
-crops do not delay actions.
+a second and a `crops` call several. Actions, face searches, refreshes
+and previews run in order on one thread, `crops` calls on a second one,
+so that crops do not delay actions.
 
 ### Errors
 
@@ -222,8 +254,8 @@ hand.
    for its faces and makes the others; `preview` of it raises.
 6. After `label --not NAME` on a face labelled `NAME`, `people` no
    longer gives that face the name.
-7. The window's code other than its widgets, `names`, `crops` and
-   `preview` run with PyTorch made unimportable.
+7. The window's code other than its widgets and a face search, `names`,
+   `crops` and `preview` run with PyTorch made unimportable.
 8. The window's code other than its widgets, and every `flashback`
    command, run with `gi` made unimportable.
 9. The rows are the people and groups of `people` in its order, with
@@ -240,8 +272,16 @@ hand.
 14. Forget removes the labels of the selected faces.
 15. A failing call leaves the rows as `people` reports them and puts
     its error in the status line.
-16. A session of every action, `crops` and `preview` leaves the photo
-    directory byte-for-byte and listing-for-listing unchanged.
+16. A session of every action, a face search, `crops` and `preview`
+    leaves the photo directory byte-for-byte and listing-for-listing
+    unchanged.
+17. `likeness` gives every face of the set its cosine similarity to the
+    largest face of the image, also for an image that is not scanned,
+    and stores nothing. For an image without a face it raises.
+18. A face search puts the rows, people and groups alike, in the order
+    of their likeness, shows it in each row and selects the first row.
+    The order holds after an action; ending the search restores the
+    order of `people`.
 
 ## Known limitations
 
@@ -252,6 +292,12 @@ hand.
   faces, 0.9 s with 4,000, 14 s with 15,000.
 - Suggested faces are not ordered by how sure the match is; `people`
   does not return the similarity.
+- The first face search of a window takes 3 to 7 s longer than the
+  later ones: the model libraries are imported and the face models
+  loaded.
+- A face search takes the largest face of the image and does not show
+  which one that was; an image of several people has to be cropped
+  first. Only JPEG and NEF images are accepted.
 - Forget removes negative labels along with positive ones.
 - Crops and previews of deleted photos are never removed.
 - Installing the distribution pulls in GTK.
