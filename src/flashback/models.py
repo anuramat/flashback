@@ -1,6 +1,7 @@
 """The models. Only scan and search may import this module."""
 
 import threading
+import warnings
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -14,7 +15,7 @@ from insightface.app.common import Face
 from insightface.model_zoo import SCRFD, ArcFaceONNX, Landmark
 from insightface.utils import ensure_available, face_align
 from PIL import Image
-from transformers import AutoModel, AutoProcessor
+from transformers import AutoModel, AutoProcessor, logging
 
 from flashback import store
 
@@ -22,6 +23,9 @@ CHECKPOINT = "google/siglip2-so400m-patch14-384"
 REVISION = "e8e487298228002f3d8a82e0cd5c8ea9c567f57f"
 SIDE = 384  # of the square images the checkpoint takes
 LOADING = threading.Lock()  # several threads ask for the face models at once
+
+# insightface aligns faces through a call that scikit-image has deprecated
+warnings.filterwarnings("ignore", category=FutureWarning, module="insightface")
 
 
 def checkpoint() -> Path:
@@ -44,12 +48,17 @@ def default_device() -> str:
 @cache
 def embedder(device: str) -> tuple[Any, Any]:
     """The embedding model and its processor; the only place that loads them."""
-    model = AutoModel.from_pretrained(checkpoint())
+    path = checkpoint()
+    # Loading draws a progress bar, and warnings about token ids that the
+    # model never uses. Silenced only here, so that the download has its bar.
+    logging.set_verbosity_error()
+    logging.disable_progress_bar()
+    model = AutoModel.from_pretrained(path)
     # Half precision on a GPU: several times faster, and embeddings are stored
     # as float16 anyway. It also keeps clear of ROCm's float32 attention
     # kernel, which returns garbage on gfx1151 (AOTriton 0.12).
     dtype = torch.float32 if device == "cpu" else torch.float16
-    processor = AutoProcessor.from_pretrained(checkpoint())
+    processor = AutoProcessor.from_pretrained(path)
     return model.to(device, dtype).eval(), processor
 
 
