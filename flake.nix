@@ -38,12 +38,34 @@
               # cudnnSupport = true;
             };
           };
-          # dependencies in pyproject.toml are named after their nixpkgs attributes
+          # dependencies in pyproject.toml are named after their nixpkgs
+          # attributes, except these
+          renamed.pygobject = "pygobject3";
+          # GTK 4 and what it is introspected through
+          typelibs = with pkgs; [
+            gtk4
+            pango
+            gdk-pixbuf
+            harfbuzz
+            graphene
+            glib
+            gobject-introspection
+          ];
           mkShell = p: {
+            env = [
+              {
+                name = "GI_TYPELIB_PATH";
+                value = pkgs.lib.makeSearchPathOutput "out" "lib/girepository-1.0" typelibs;
+              }
+              {
+                name = "XDG_DATA_DIRS";
+                prefix = "${pkgs.gtk4}/share/gsettings-schemas/${pkgs.gtk4.name}";
+              }
+            ];
             packages = [
               (p.python313.withPackages (
                 ps:
-                map (name: ps.${name}) (project.dependencies ++ dependency-groups.dev)
+                map (name: ps.${renamed.${name} or name}) (project.dependencies ++ dependency-groups.dev)
                 ++ [
                   (ps.mkPythonEditablePackage {
                     pname = project.name;

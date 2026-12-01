@@ -1,0 +1,617 @@
+"""The window without its widgets: what it shows and which calls it makes."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import (
+    BLACK,
+    BLUE,
+    GREEN,
+    RED,
+    Run,
+    angle,
+    face,
+    halves,
+    jpeg,
+    jpeg_bytes,
+    put,
+    raw,
+    snapshot,
+    texture,
+)
+
+from flashback import pictures, query
+from flashback_faces import session as sessions
+from flashback_faces.session import Action, Session
+
+pytestmark = pytest.mark.usefixtures("cache_home")
+
+
+@pytest.fixture
+def shoot(run: Run, photos: Path) -> Path:
+    """Red is on three photos, green on two, blue on one."""
+    jpeg(photos / "a.jpg", halves(RED, GREEN))
+    jpeg(photos / "b.jpg", halves(GREEN, RED))
+    jpeg(photos / "c.jpg", halves(RED, BLUE))
+    jpeg(photos / "d.jpg", halves(BLACK, BLACK))
+    run("scan", photos)
+    return photos
+
+
+def do(session: Session, action: Action | None) -> sessions.Outcome:
+    """An action as the window carries it out, the worker's part included."""
+    assert action is not None
+    outcome = session.start(action)()
+    session.show(outcome)
+    assert session.running == 0
+    return outcome
+
+
+def opened(*paths: Path) -> Session:
+    session = Session([str(path) for path in paths])
+    do(session, Action())
+    return session
+
+
+def shown(session: Session) -> list[tuple[str | None, list[tuple[str, bool]]]]:
+    """The rows: name and (face, labelled) of the faces, without the directory."""
+    return [
+        (row.name, [(Path(face.id).name, face.labelled) for face in row.faces])
+        for row in session.rows
+    ]
+
+
+def ids(session: Session) -> list[str]:
+    assert session.row is not None
+    return [Path(face.id).name for face in session.row.faces]
+
+
+def choose(session: Session, name: str | None, *faces: str) -> None:
+    """Selects the first row of that name having these faces and, in it, the faces."""
+    for position, row in enumerate(session.rows):
+        session.choose(position)
+        if row.name == name and set(faces) <= set(ids(session)):
+            return session.select(ids(session).index(face) for face in faces)
+    raise LookupError(name)
+
+
+RED_GROUP = [("a.jpg#0", False), ("b.jpg#1", False), ("c.jpg#0", False)]
+GREEN_GROUP = [("a.jpg#1", False), ("b.jpg#0", False)]
+BLUE_GROUP = [("c.jpg#1", False)]
+
+
+# window criterion 9
+def test_rows(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    query.label("Bob", [f"{shoot / 'c.jpg'}#1"])
+    put(shoot / "e.jpg")
+    session = opened(shoot)
+    document = query.people([str(shoot)])
+    # the people, then the groups, as people orders them
+    assert [row.name for row in session.rows] == [
+        *(person["name"] for person in document["named"]),
+        *(None for _ in document["unnamed"]),
+    ]
+    assert shown(session) == [
+        # the suggested faces before the labelled ones
+        ("Alice", [("b.jpg#1", False), ("c.jpg#0", False), ("a.jpg#0", True)]),
+        ("Bob", [("c.jpg#1", True)]),
+        (None, GREEN_GROUP),
+    ]
+    assert [row.caption for row in session.rows] == [
+        "Alice\n3 faces, 2 suggested",
+        "Bob\n1 face",
+        "2 faces",
+    ]
+    # the sidebar shows the first labelled face, or else the first face
+    assert [Path(row.face.id).name for row in session.rows] == [
+        "a.jpg#0",
+        "c.jpg#1",
+        "a.jpg#1",
+    ]
+    alice = session.rows[0].faces[0]
+    assert alice == sessions.Face(
+        f"{shoot / 'b.jpg'}#1", str(shoot / "b.jpg"), [0.5, 0, 1, 1], False
+    )
+    assert session.names == ["Alice", "Bob"]
+    assert session.status == "1 photos are not scanned"
+    # the first row is selected, and nothing in the grid
+    assert session.row == session.rows[0] and session.selected == []
+
+
+def test_person_without_a_labelled_face_in_the_set(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    session = opened(shoot / "c.jpg")
+    assert shown(session) == [("Alice", [("c.jpg#0", False)]), (None, BLUE_GROUP)]
+    assert session.rows[0].caption == "Alice\n1 face, 1 suggested"
+    assert Path(session.rows[0].face.id).name == "c.jpg#0"
+    assert session.status == ""
+
+
+def test_listing_without_faces(photos: Path) -> None:
+    jpeg(photos / "a.jpg")
+    session = opened(photos)
+    assert session.rows == [] and session.row is None
+    assert session.status == "1 photos are not scanned"
+    assert session.enter("Alice") is None and session.forget() is None
+    assert session.decide(False) is None and session.wanted([]) == []
+
+
+# window criterion 10
+def test_name_a_group(shoot: Path) -> None:
+    session = opened(shoot)
+    assert shown(session) == [
+        (None, RED_GROUP),
+        (None, GREEN_GROUP),
+        (None, BLUE_GROUP),
+    ]
+    # nothing selected: every face of the group
+    do(session, session.enter("  Alice "))
+    assert shown(session) == [
+        ("Alice", [("a.jpg#0", True), ("b.jpg#1", True), ("c.jpg#0", True)]),
+        (None, GREEN_GROUP),
+        (None, BLUE_GROUP),
+    ]
+    # the group at the same position among the groups is selected
+    assert session.position == 1 and ids(session) == ["a.jpg#1", "b.jpg#0"]
+    # with a selection: only the selected faces
+    session.select([1])
+    do(session, session.enter("Bob"))
+    assert shown(session)[1:] == [
+        ("Bob", [("a.jpg#1", False), ("b.jpg#0", True)]),
+        (None, BLUE_GROUP),
+    ]
+    assert session.position == 2 and session.selected == []
+    assert session.names == ["Alice", "Bob"]
+    # no group is left: the last person
+    do(session, session.enter("Abe"))
+    assert [row.name for row in session.rows] == ["Abe", "Alice", "Bob"]
+    assert session.position == 2
+
+
+def test_group_after_the_last_one_is_named(run: Run, photos: Path) -> None:
+    for name, degrees in (("a", 0), ("b", 5), ("c", 90), ("d", 180)):
+        put(photos / f"{name}.jpg", faces=face(angle(degrees)))
+    session = opened(photos)
+    assert [len(row.faces) for row in session.rows] == [2, 1, 1]
+    session.choose(1)
+    last = ids(session)
+    session.choose(2)
+    do(session, session.enter("Dora"))
+    # fewer groups than before: the last one
+    assert [row.name for row in session.rows] == ["Dora", None, None]
+    assert session.position == 2 and ids(session) == last
+
+
+def test_name_selected_faces_of_a_person(shoot: Path) -> None:
+    """Correcting labels: the name entry also names faces of a person."""
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1"])
+    session = opened(shoot)
+    choose(session, "Alice", "b.jpg#1", "c.jpg#0")
+    do(session, session.enter("Bob"))
+    assert shown(session)[:2] == [
+        ("Alice", [("a.jpg#0", True)]),
+        ("Bob", [("b.jpg#1", True), ("c.jpg#0", True)]),
+    ]
+    assert session.row == session.rows[0]  # the person of the same name
+
+
+# window criterion 11
+def test_confirm(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    session = opened(shoot)
+    assert session.decide(False) is None  # nothing is selected
+    choose(session, "Alice", "b.jpg#1")
+    do(session, session.decide(False))
+    assert shown(session)[0] == (
+        "Alice",
+        [("c.jpg#0", False), ("a.jpg#0", True), ("b.jpg#1", True)],
+    )
+    assert session.position == 0 and session.selected == []
+    # a group has nobody to confirm
+    choose(session, None, "a.jpg#1")
+    assert session.decide(False) is None and session.decide(True) is None
+
+
+# window criterion 12
+def test_not_this_person(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1"])
+    session = opened(shoot)
+    choose(session, "Alice", "c.jpg#0", "a.jpg#0")  # a suggested and a labelled face
+    do(session, session.decide(True))
+    assert shown(session) == [
+        ("Alice", [("b.jpg#1", True)]),
+        (None, [("a.jpg#0", False), ("c.jpg#0", False)]),
+        (None, GREEN_GROUP),
+        (None, BLUE_GROUP),
+    ]
+    assert session.position == 0
+    # every face of the person: the row at the same position takes its place
+    choose(session, "Alice", "b.jpg#1")
+    do(session, session.decide(True))
+    assert [row.name for row in session.rows] == [None, None, None]
+    assert session.position == 0 and session.names == []
+
+
+def test_person_that_is_no_longer_listed(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    query.label("Bob", [f"{shoot / 'a.jpg'}#1"])
+    query.label("Carol", [f"{shoot / 'c.jpg'}#1"])
+    session = opened(shoot)
+    choose(session, "Carol", "c.jpg#1")
+    do(session, session.forget())
+    # the row at the same position
+    assert [row.name for row in session.rows] == ["Alice", "Bob", None]
+    assert session.position == 2
+    choose(session, None)
+    do(session, session.enter("Carol"))
+    choose(session, "Carol", "c.jpg#1")
+    do(session, session.enter("Bob"))
+    # or the last row
+    assert [row.name for row in session.rows] == ["Alice", "Bob"]
+    assert session.position == 1
+
+
+# window criterion 13
+def test_rename(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    query.label("Bob", [f"{shoot / 'a.jpg'}#1"])
+    session = opened(shoot)
+    choose(session, "Bob")
+    assert session.enter("Bob") is None and session.enter("  ") is None
+    action = session.enter("Aaron")
+    assert action is not None and not action.question
+    do(session, action)
+    assert shown(session)[:2] == [
+        ("Aaron", [("b.jpg#0", False), ("a.jpg#1", True)]),
+        ("Alice", [("b.jpg#1", False), ("c.jpg#0", False), ("a.jpg#0", True)]),
+    ]
+    # the person is selected under the new name
+    assert session.position == 0 and session.names == ["Aaron", "Alice"]
+
+    # onto an existing name: asked first, and nothing is called until then
+    before = query.people([str(shoot)])
+    action = session.enter("Alice")
+    assert action is not None and action.question == "Merge Aaron into Alice?"
+    assert query.people([str(shoot)]) == before and session.running == 0
+    assert shown(session)[0][0] == "Aaron"
+    # confirmed
+    do(session, action)
+    assert shown(session) == [
+        (
+            "Alice",
+            [
+                *(("b.jpg#0", False), ("b.jpg#1", False), ("c.jpg#0", False)),
+                *(("a.jpg#0", True), ("a.jpg#1", True)),
+            ],
+        ),
+        (None, BLUE_GROUP),
+    ]
+    assert session.position == 0 and session.names == ["Alice"]
+
+
+def test_rename_applies_outside_the_set(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1"])
+    session = opened(shoot / "a.jpg")
+    choose(session, "Alice")
+    do(session, session.enter("Alicia"))
+    people = query.people([str(shoot)])["named"]
+    assert [person["name"] for person in people] == ["Alicia"]
+    assert sum(found["labelled"] for found in people[0]["faces"]) == 2
+
+
+# window criterion 14
+def test_forget(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1"])
+    query.label("Bob", [f"{shoot / 'a.jpg'}#1"], negative=True)
+    session = opened(shoot)
+    assert session.forget() is None  # nothing is selected
+    choose(session, "Alice", "a.jpg#0")
+    do(session, session.forget())
+    assert shown(session)[0] == (
+        "Alice",
+        [("a.jpg#0", False), ("c.jpg#0", False), ("b.jpg#1", True)],
+    )
+    # in a group as well, where the labels are negative ones
+    choose(session, None, "a.jpg#1")
+    do(session, session.forget())
+    choose(session, "Alice", "b.jpg#1")
+    do(session, session.forget())
+    assert shown(session) == [
+        (None, RED_GROUP),
+        (None, GREEN_GROUP),
+        (None, BLUE_GROUP),
+    ]
+    assert query.unlabel([face.id for row in session.rows for face in row.faces]) == {
+        "removed": 0
+    }
+
+
+def test_one_action_at_a_time(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    session = opened(shoot)
+    choose(session, "Alice", "b.jpg#1")
+    perform = session.start(session.forget() or Action())
+    # until the refresh is done, no action is available
+    assert session.running == 1
+    assert session.enter("Bob") is None and session.forget() is None
+    assert session.decide(False) is None and session.decide(True) is None
+    session.show(perform())
+    choose(session, "Alice", "b.jpg#1")
+    assert None not in (session.enter("Bob"), session.forget(), session.decide(True))
+
+
+# window criterion 15
+def test_failing_call(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    put(shoot / "e.jpg")
+    session = opened(shoot)
+    choose(session, "Alice", "c.jpg#0")
+    os.remove(shoot / "c.jpg")
+    outcome = do(session, session.decide(False))
+    assert outcome.error.startswith("FileNotFoundError: ")
+    assert str(shoot / "c.jpg") in outcome.error
+    assert session.status == f"1 photos are not scanned -- {outcome.error}"
+    # the rows are what people reports now
+    assert session.rows == sessions.rows(query.people([str(shoot)]))
+    assert shown(session) == [
+        ("Alice", [("b.jpg#1", False), ("a.jpg#0", True)]),
+        (None, GREEN_GROUP),
+    ]
+    # the error is that of the last action
+    do(session, Action())
+    assert session.status == "1 photos are not scanned"
+
+
+def test_failing_refresh(shoot: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    session = opened(shoot)
+    choose(session, None, "a.jpg#1")
+    before = shown(session), session.position, session.selected, session.names
+
+    def fail(paths: list[str]) -> Any:
+        raise OSError("no store")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(query, "people", fail)
+        outcome = do(session, Action())
+        assert outcome.listing is None
+        # the window keeps what it showed
+        assert (
+            shown(session),
+            session.position,
+            session.selected,
+            session.names,
+        ) == before
+        assert session.status == "OSError: no store"
+        # an action that works is still followed by the failing refresh
+        do(session, session.enter("Bob"))
+        assert session.status == "OSError: no store" and shown(session) == before[0]
+    do(session, Action())  # F5
+    assert session.status == ""
+    assert shown(session)[1] == ("Bob", [("b.jpg#0", False), ("a.jpg#1", True)])
+
+
+def test_view(shoot: Path, cache_home: Path) -> None:
+    put(shoot / "e.jpg", faces=face(angle(200)))
+    session = opened(shoot)
+    choose(session, None, "a.jpg#0", "b.jpg#1")
+    before = shown(session), session.position, session.selected
+    assert session.row is not None
+    outcome = do(session, session.view(session.row.faces[1]))
+    assert outcome.value == pictures.preview(str(shoot / "b.jpg"))
+    assert Path(outcome.value).parent == cache_home / "previews"
+    # no refresh: the grid is as it was, the selection included
+    assert outcome.listing is None and outcome.error == ""
+    assert (shown(session), session.position, session.selected) == before
+    # a preview that fails is followed by a refresh
+    (broken,) = (
+        face for row in session.rows for face in row.faces if "e.jpg" in face.id
+    )
+    outcome = do(session, session.view(broken))
+    assert outcome.value is None and outcome.listing is not None
+    assert session.status == outcome.error != ""
+    assert session.selected == []
+
+
+def test_crops_are_asked_for_in_order(
+    shoot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    session = opened(shoot)
+    session.choose(1)  # the green group
+    assert session.selected == []
+
+    def wanted(*visible: str) -> list[str]:
+        return [Path(face).name for face in session.wanted(visible)]
+
+    # the faces visible in the grid, the rest of the row, those of the sidebar,
+    # then every other face
+    assert wanted(f"{shoot / 'b.jpg'}#0") == [
+        "b.jpg#0",
+        "a.jpg#1",
+        "a.jpg#0",
+        "c.jpg#1",
+        "b.jpg#1",
+        "c.jpg#0",
+    ]
+    assert wanted() == [
+        "a.jpg#1",
+        "b.jpg#0",
+        "a.jpg#0",
+        "c.jpg#1",
+        "b.jpg#1",
+        "c.jpg#0",
+    ]
+    monkeypatch.setattr(sessions, "BATCH", 2)
+    assert wanted() == ["a.jpg#1", "b.jpg#0"]
+    # the order is decided anew: another row, and crops that arrived
+    session.crops |= sessions.crops(session.wanted([]))
+    session.choose(0)
+    assert wanted() == ["b.jpg#1", "c.jpg#0"]
+    assert wanted(f"{shoot / 'a.jpg'}#1", f"{shoot / 'c.jpg'}#1") == [
+        "c.jpg#1",
+        "b.jpg#1",
+    ]
+    assert sessions.BATCH == 2 and len(session.wanted([])) == 2
+
+
+def test_batch_size() -> None:
+    assert sessions.BATCH == 32
+
+
+def test_crops_arrive(shoot: Path, cache_home: Path) -> None:
+    put(shoot / "e.jpg", faces=face(angle(200)))
+    session = opened(shoot)
+    assert session.crops == {}  # every face shows the placeholder
+    while faces := session.wanted([]):
+        session.crops |= sessions.crops(faces)
+    every = {face.id for row in session.rows for face in row.faces}
+    assert session.crops.keys() == every and len(every) == 7
+    broken = f"{shoot / 'e.jpg'}#0"
+    assert session.crops[broken] is None
+    assert all(
+        file and Path(file).parent == cache_home / "crops"
+        for face, file in session.crops.items()
+        if face != broken
+    )
+    # what could not be made is not asked for again, until the next refresh
+    assert session.wanted([broken]) == []
+    made = {face: file for face, file in session.crops.items() if file}
+    do(session, Action())
+    assert session.crops == made and session.wanted([]) == [broken]
+
+
+def test_failing_crops_call(shoot: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(faces: list[str]) -> Any:
+        raise OSError("no cache")
+
+    monkeypatch.setattr(pictures, "crops", fail)
+    assert sessions.crops(["a#0", "b#1"]) == {"a#0": None, "b#1": None}
+
+
+def session_of_every_action(shoot: Path) -> Session:
+    session = opened(shoot)
+    do(session, session.enter("Alice"))  # Name, a group
+    choose(session, None, "a.jpg#1")
+    do(session, session.enter("Bob"))  # Name, selected faces
+    choose(session, "Bob", "b.jpg#0")
+    do(session, session.decide(False))  # Confirm
+    choose(session, "Alice", "c.jpg#0")
+    do(session, session.decide(True))  # Not this person
+    choose(session, "Alice", "b.jpg#1")
+    do(session, session.forget())  # Forget
+    choose(session, "Alice")
+    do(session, session.enter("Alicia"))  # Rename
+    do(session, session.enter("Bob"))  # Rename onto an existing name
+    assert session.row is not None
+    do(session, session.view(session.row.faces[0]))
+    while faces := session.wanted([]):
+        session.crops |= sessions.crops(faces)
+    do(session, Action())
+    return session
+
+
+# window criterion 16
+def test_photo_directory_is_left_unchanged(run: Run, photos: Path) -> None:
+    jpeg(photos / "a.jpg", halves(RED, GREEN))
+    jpeg(photos / "b.jpg", halves(GREEN, RED))
+    jpeg(photos / "c.jpg", halves(RED, BLUE))
+    (photos / "sub").mkdir()
+    raw(photos / "sub" / "r.nef", [jpeg_bytes(halves(BLACK, BLUE))])
+    jpeg(photos / "sub" / "unscanned.jpg", texture())
+    (photos / "notes.txt").write_text("not a photo")
+    run(
+        "scan",
+        photos / "a.jpg",
+        photos / "b.jpg",
+        photos / "c.jpg",
+        photos / "sub/r.nef",
+    )
+    before = snapshot(photos)
+    session = session_of_every_action(photos)
+    assert shown(session)[0][0] == "Bob" and len(session.crops) == 7
+    assert None not in session.crops.values()
+    assert session.status == "1 photos are not scanned"
+    pictures.preview(str(photos / "sub" / "r.nef"))
+    pictures.preview(str(photos / "sub" / "unscanned.jpg"))
+    assert snapshot(photos) == before
+
+
+# window criterion 7
+def test_runs_without_pytorch(shoot: Path, cache_home: Path) -> None:
+    blocked = ("torch", "transformers", "insightface", "onnxruntime", "gi")
+    program = (
+        "import json, sys\n"
+        f"for name in {blocked}:\n"
+        "    sys.modules[name] = None\n"
+        f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+        "import test_window\n"
+        "from pathlib import Path\n"
+        "from flashback import pictures, query\n"
+        "session = test_window.session_of_every_action(Path(sys.argv[1]))\n"
+        "faces = [face.id for row in session.rows for face in row.faces]\n"
+        "print(json.dumps({\n"
+        "    'rows': test_window.shown(session),\n"
+        "    'names': query.names(),\n"
+        "    'crops': pictures.crops(faces),\n"
+        "    'preview': pictures.preview(faces[0].rpartition('#')[0]),\n"
+        "    'loaded': [name for name in sys.modules if name.endswith(\n"
+        "        ('flashback.scan', 'flashback.models', 'flashback_faces.window'))],\n"
+        "}))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", program, str(shoot)],
+        capture_output=True,
+        text=True,
+        env=os.environ | {"PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+    assert result.returncode == 0, result.stderr
+    document = json.loads(result.stdout)
+    assert document["rows"][0][0] == "Bob" and document["names"] == ["Bob"]
+    assert len(document["crops"]) == 6 and None not in document["crops"]
+    assert all(Path(file).parent == cache_home / "crops" for file in document["crops"])
+    assert Path(document["preview"]).parent == cache_home / "previews"
+    assert document["loaded"] == []
+    # the check has teeth: what needs PyTorch does fail
+    result = subprocess.run(
+        [sys.executable, "-c", program.replace("pictures, query", "scan"), str(shoot)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode != 0 and "ModuleNotFoundError" in result.stderr
+
+
+# window criterion 8
+def test_runs_without_gtk(
+    run: Run, shoot: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # nothing imported so far has loaded it; from here on, loading it fails
+    assert "gi" not in sys.modules
+    monkeypatch.setitem(sys.modules, "gi", None)
+    with pytest.raises(ImportError):
+        import gi  # noqa: F401
+    target = f"{shoot / 'a.jpg'}#0"
+    for argv in (
+        ["scan", "--device", "cpu", shoot],
+        ["info", shoot],
+        ["clusters", shoot],
+        ["clusters", "--cut", 0.5, shoot],
+        ["bursts", shoot],
+        ["search", "red", shoot],
+        ["label", "Alice", target],
+        ["label", "--not", "Alice", f"{shoot / 'b.jpg'}#1"],
+        ["people", shoot],
+        ["rename", "Alice", "Bob"],
+        ["unlabel", target],
+    ):
+        run(*argv)
+    session = session_of_every_action(shoot)
+    assert shown(session)[0][0] == "Bob"
+    # and neither package imports the widgets
+    assert "flashback_faces.window" not in sys.modules

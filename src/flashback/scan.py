@@ -1,85 +1,31 @@
 """The scan command: the only code that runs models on photos."""
 
-import argparse
-import base64
-import io
 import sys
-import threading
 import traceback
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from functools import cache, cached_property
+from functools import cached_property
 from typing import Any
 
 import numpy as np
 import torch
-from exiftool import ExifToolHelper
 from PIL import Image
 
-from flashback import models, store
+from flashback import models, pictures, store
+from flashback.pictures import exiftool
 
-TAGS = [
-    "-FileType",
-    "-SubSecDateTimeOriginal",
-    "-DateTimeOriginal",
-    "-Make",
-    "-Model",
-    "-SerialNumber",
-    "-Orientation#",
-]
-# every copy of each (-a), under distinct keys (-G4)
-PREVIEWS = ["-a", "-G4", "-JpgFromRaw", "-PreviewImage", "-OtherImage"]
-# EXIF orientation -> the transposition that undoes it
-ORIENTATIONS = {
-    2: Image.Transpose.FLIP_LEFT_RIGHT,
-    3: Image.Transpose.ROTATE_180,
-    4: Image.Transpose.FLIP_TOP_BOTTOM,
-    5: Image.Transpose.TRANSPOSE,
-    6: Image.Transpose.ROTATE_270,
-    7: Image.Transpose.TRANSVERSE,
-    8: Image.Transpose.ROTATE_90,
-}
 GRID = 16
 WORKERS = 8  # threads loading photos ahead of the models
-EXIFTOOL = threading.Lock()  # its process answers one thread at a time
 
 
-@cache
-def exiftool() -> ExifToolHelper:
-    return ExifToolHelper(common_args=["-b", "-d", "%Y-%m-%dT%H:%M:%S%3f"])
-
-
-def read(*arguments: str) -> dict[str, Any]:
-    with EXIFTOOL:
-        return exiftool().execute_json(*arguments)[0]
-
-
-class Photo:
+class Photo(pictures.Photo):
     """A photo being scanned; whatever the producers share is computed once."""
 
     def __init__(self, path: str, device: str) -> None:
-        self.path, self.device = path, device
-
-    @cached_property
-    def tags(self) -> dict[str, Any]:
-        return read(*TAGS, self.path)
-
-    @cached_property
-    def image(self) -> Image.Image:
-        """The analysed image."""
-        if self.tags["FileType"] == "JPEG":
-            source = self.path
-        else:
-            previews = read(*PREVIEWS, self.path)
-            del previews["SourceFile"]
-            # binary values arrive as "base64:..."
-            largest = max(previews.values(), key=len)
-            source = io.BytesIO(base64.b64decode(largest[7:]))
-        image = Image.open(source).convert("RGB")
-        orientation = ORIENTATIONS.get(self.tags.get("Orientation", 1))
-        return image if orientation is None else image.transpose(orientation)
+        super().__init__(path)
+        self.device = device
 
     @cached_property
     def thumbnail(self) -> Image.Image:
@@ -197,10 +143,10 @@ def ahead[T](items: Iterable[T], count: int) -> Iterator[T]:
     yield from drawn
 
 
-def scan(args: argparse.Namespace) -> dict[str, Any]:
+def scan(paths: list[str], device: str | None = None) -> dict[str, Any]:
     db = store.cache()
-    device = args.device or models.default_device()
-    paths = list(store.expand(args.paths))
+    device = device or models.default_device()
+    paths = list(store.expand(paths))
     computed = current = unsupported = 0
     failed = []
     # exiftool dies with the thread that started it, hence not a worker thread

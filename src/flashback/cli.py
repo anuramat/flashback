@@ -66,21 +66,21 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run(args: argparse.Namespace) -> Any:
+def run(command: str, **arguments: Any) -> Any:
     """Runs a command and returns its JSON document."""
     # the model libraries are imported only by the commands that need them
-    if args.command == "scan":
+    if command == "scan":
         from flashback.scan import scan
 
-        return scan(args)
+        return scan(**arguments)
     from flashback import query
 
-    return getattr(query, args.command)(args)
+    return getattr(query, command)(**arguments)
 
 
 def main() -> None:
     args = build_parser().parse_args()
     with contextlib.redirect_stdout(sys.stderr):  # libraries print to stdout
-        document = run(args)
+        document = run(**vars(args))
     print(json.dumps(document))
     sys.exit(args.command == "scan" and document["failed"] > 0)

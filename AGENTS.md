@@ -5,12 +5,15 @@ file content, and answers questions that span photos -- similarity
 clusters, bursts with a best shot, text search, people -- from the stored
 output.
 
-It has no UI. The CLI and its JSON output are a consumer's only
-interface.
+The `flashback` CLI has no UI: it and its JSON output are a consumer's
+only interface. The one exception is `flashback-faces`, a window for
+labelling faces: a second package in this repository that calls the
+functions behind the commands directly.
 
 - [docs/commands.md](docs/commands.md) -- the commands and what they print
 - [docs/outputs.md](docs/outputs.md) -- what is computed for a photo
 - [docs/store.md](docs/store.md) -- fingerprints and the two databases
+- [docs/window.md](docs/window.md) -- the face labelling window
 - [docs/todo.md](docs/todo.md) -- what is not done yet, and open points
 
 ## Invariants
@@ -29,10 +32,11 @@ interface.
    model on the query string.
 6. Commands other than `scan` and `search` MUST NOT import PyTorch or
    any model library, and SHOULD answer for one photo in under 200 ms.
+7. The `flashback` package MUST NOT import the window's package or GTK.
 
 ## Non-goals
 
-- Any UI, server or long-running mode.
+- Any UI, server or long-running mode of the `flashback` CLI.
 - Ratings, tags, captions, albums, or any metadata writing (EXIF, XMP).
 - Duplicate detection, bracket and panorama detection, auto-culling.
 - Decoding RAW sensor data.
@@ -53,10 +57,13 @@ interface.
 
 ## Implementation
 
-Python and PyTorch. One installable package with a `flashback` console
-script. The embedding model uses a GPU when PyTorch finds one;
-everything else runs on the CPU. Model weights are downloaded on first
-use into `$XDG_CACHE_HOME/flashback/`; there is no other network access.
+Python and PyTorch. One installable distribution of two packages:
+`flashback` with its console script, and the window's `flashback_faces`
+with `flashback-faces`. The embedding model uses a GPU when PyTorch
+finds one; everything else runs on the CPU. Model weights are downloaded
+on first use into `$XDG_CACHE_HOME/flashback/`; there is no other
+network access. That directory also holds the crops and previews made
+for the window.
 
 The loading of a model MUST sit behind one function, so that a
 long-running mode can be added later without restructuring.
@@ -64,7 +71,8 @@ long-running mode can be added later without restructuring.
 ## Acceptance criteria
 
 Each has a test marked `# acceptance criterion N`. `just check` runs
-them, except the last, which needs `just test -m slow`.
+them, except the last, which needs `just test -m slow`. The window has
+its own in [docs/window.md](docs/window.md).
 
 1. Scanning a directory twice: the second run computes nothing.
 2. After renaming and moving scanned files, `scan` computes nothing

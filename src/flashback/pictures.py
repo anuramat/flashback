@@ -1,0 +1,135 @@
+"""The analysed image of a photo, and the pictures a consumer shows of it."""
+
+import base64
+import io
+import os
+import sys
+import tempfile
+import threading
+from collections import defaultdict
+from functools import cache, cached_property
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from exiftool import ExifToolHelper
+from PIL import Image
+
+from flashback import store
+from flashback.faces import locate
+
+TAGS = [
+    "-FileType",
+    "-SubSecDateTimeOriginal",
+    "-DateTimeOriginal",
+    "-Make",
+    "-Model",
+    "-SerialNumber",
+    "-Orientation#",
+]
+# every copy of each (-a), under distinct keys (-G4)
+PREVIEWS = ["-a", "-G4", "-JpgFromRaw", "-PreviewImage", "-OtherImage"]
+# EXIF orientation -> the transposition that undoes it
+ORIENTATIONS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
+EXIFTOOL = threading.Lock()  # its process answers one thread at a time
+CROP_SIDE = 256
+CROP_SCALE = 1.5  # the side of a crop over the longer side of the face's box
+PREVIEW_SIDE = 2048
+
+
+@cache
+def exiftool() -> ExifToolHelper:
+    return ExifToolHelper(common_args=["-b", "-d", "%Y-%m-%dT%H:%M:%S%3f"])
+
+
+def read(*arguments: str) -> dict[str, Any]:
+    with EXIFTOOL:
+        return exiftool().execute_json(*arguments)[0]
+
+
+class Photo:
+    """A photo being decoded."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+
+    @cached_property
+    def tags(self) -> dict[str, Any]:
+        return read(*TAGS, self.path)
+
+    @cached_property
+    def image(self) -> Image.Image:
+        """The analysed image."""
+        if self.tags["FileType"] == "JPEG":
+            source = self.path
+        else:
+            previews = read(*PREVIEWS, self.path)
+            del previews["SourceFile"]
+            # binary values arrive as "base64:..."
+            largest = max(previews.values(), key=len)
+            source = io.BytesIO(base64.b64decode(largest[7:]))
+        image = Image.open(source).convert("RGB")
+        orientation = ORIENTATIONS.get(self.tags.get("Orientation", 1))
+        return image if orientation is None else image.transpose(orientation)
+
+
+def write(image: Image.Image, file: Path) -> None:
+    """Under another name first, so that a file under its final name is complete."""
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as partial:
+        image.save(partial, "JPEG", quality=90)
+    os.replace(partial.name, file)
+
+
+def crop(image: Image.Image, box: list[float]) -> Image.Image:
+    """The square around a face; what lies outside the image is black."""
+    x1, y1, x2, y2 = np.multiply(box, image.size * 2)
+    side = round(CROP_SCALE * max(x2 - x1, y2 - y1))
+    left, top = round((x1 + x2 - side) / 2), round((y1 + y2 - side) / 2)
+    square = image.crop((left, top, left + side, top + side))
+    return square.resize((CROP_SIDE, CROP_SIDE))
+
+
+def crops(faces: list[str]) -> list[str | None]:
+    """A picture of each face, written PATH#INDEX: its file, or None if it has none."""
+    cache = store.cache()
+    files: list[Path | None] = []
+    missing = defaultdict(list)  # path -> (box, file) of the crops to make
+    for face in faces:
+        try:
+            fingerprint, box = locate(cache, face)
+        except Exception as error:
+            print(f"{face}: {error!r}", file=sys.stderr)
+            files.append(None)
+            continue
+        corners = "-".join(str(round(fraction * 10000)) for fraction in box)
+        file = store.cache_home() / "crops" / f"{fingerprint}-{corners}.jpg"
+        files.append(file)
+        if not file.exists():
+            missing[face.rpartition("#")[0]].append((box, file))
+    for path, wanted in missing.items():  # each photo is decoded once
+        try:
+            image = Photo(path).image
+            for box, file in wanted:
+                write(crop(image, box), file)
+        except Exception as error:
+            print(f"{path}: {error!r}", file=sys.stderr)
+    return [str(file) if file and file.exists() else None for file in files]
+
+
+def preview(path: str) -> str:
+    """A file holding the analysed image, scaled down to the side of a preview."""
+    file = store.cache_home() / "previews" / f"{store.fingerprint(path)}.jpg"
+    if not file.exists():
+        image = Photo(path).image
+        image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
+        write(image, file)
+    return str(file)

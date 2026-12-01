@@ -1,6 +1,5 @@
 """The models. Only scan and search may import this module."""
 
-import os
 import threading
 from functools import cache
 from pathlib import Path
@@ -17,15 +16,12 @@ from insightface.utils import ensure_available, face_align
 from PIL import Image
 from transformers import AutoModel, AutoProcessor
 
+from flashback import store
+
 CHECKPOINT = "google/siglip2-so400m-patch14-384"
 REVISION = "e8e487298228002f3d8a82e0cd5c8ea9c567f57f"
 SIDE = 384  # of the square images the checkpoint takes
 LOADING = threading.Lock()  # several threads ask for the face models at once
-
-
-def weights() -> Path:
-    cache_home = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
-    return Path(cache_home) / "flashback"
 
 
 def checkpoint() -> Path:
@@ -33,7 +29,7 @@ def checkpoint() -> Path:
 
     Loaded from a plain directory, it never asks the network for updates.
     """
-    path = weights() / "siglip2-so400m-patch14-384"
+    path = store.cache_home() / "siglip2-so400m-patch14-384"
     if not path.exists():
         partial = path.with_suffix(".part")
         snapshot_download(CHECKPOINT, revision=REVISION, local_dir=partial)
@@ -92,7 +88,9 @@ def face_models() -> tuple[Any, Any, Any]:
 
     They run on the CPU, where any number of threads can use them at once.
     """
-    directory = Path(ensure_available("models", "buffalo_l", root=str(weights())))
+    directory = Path(
+        ensure_available("models", "buffalo_l", root=str(store.cache_home()))
+    )
     options = onnxruntime.SessionOptions()
     # Idle threads that spin starve every other thread pool of the process.
     options.add_session_config_entry("session.intra_op.allow_spinning", "0")

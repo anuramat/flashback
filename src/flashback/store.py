@@ -82,6 +82,12 @@ def connect(name: str, schema: str) -> sqlite3.Connection:
     return db
 
 
+def cache_home() -> Path:
+    """Where the weights, crops and previews are kept; safe to delete."""
+    cache_home = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(cache_home) / "flashback"
+
+
 def cache() -> sqlite3.Connection:
     return connect(
         "cache.db",

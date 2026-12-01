@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 from conftest import BLACK, BLUE, GREEN, RED, Run, angle, face, halves, jpeg, put
 
-from flashback import faces, store
+from flashback import faces, query, store
 
 LEFT, RIGHT = (0.1, 0.2, 0.3, 0.6), (0.6, 0.2, 0.8, 0.6)
 
@@ -156,6 +156,46 @@ def test_label_replaces_the_positive_label(run: Run, shoot: Path, home: Path) ->
         "SELECT name, negative FROM label"
     )
     assert sorted(rows) == [("Bob", 0), ("Carol", 1)]
+
+
+# window criterion 6
+def test_negative_label_removes_the_positive_one(
+    run: Run, shoot: Path, home: Path
+) -> None:
+    target, other = f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1"
+    run("label", "Alice", target, other)
+    run("label", "--not", "Carol", target)
+    run("label", "--not", "Alice", target)
+    assert names(run("people", shoot)) == {
+        "Alice": [("b.jpg", 1, True), ("c.jpg", 0, False)]
+    }
+    assert [("a.jpg", 0)] in unnamed(run("people", shoot))
+    rows = sqlite3.connect(home / "state.db").execute(
+        "SELECT name, negative FROM label"
+    )
+    assert sorted(rows) == [("Alice", 0), ("Alice", 1), ("Carol", 1)]
+    # a positive label for another name is not contradicted
+    run("label", "Bob", target)
+    run("label", "--not", "Alice", target)
+    assert names(run("people", shoot))["Bob"][0] == ("a.jpg", 0, True)
+
+
+# window criterion 1
+def test_names(run: Run, shoot: Path) -> None:
+    assert query.names() == []
+    run("label", "Bob", f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1")
+    run("label", "alice", f"{shoot / 'a.jpg'}#1")
+    run("label", "Zoe", f"{shoot / 'c.jpg'}#1")
+    run("label", "--not", "Carol", f"{shoot / 'c.jpg'}#0")
+    # as people sorts them, whether or not the set has their faces
+    assert query.names() == ["Bob", "Zoe", "alice"]
+    assert [person["name"] for person in run("people", shoot)["named"]] == [
+        "Bob",
+        "Zoe",
+        "alice",
+    ]
+    run("label", "--not", "Zoe", f"{shoot / 'c.jpg'}#1")
+    assert query.names() == ["Bob", "alice"]
 
 
 def test_unlabel_removes_every_label(run: Run, shoot: Path, home: Path) -> None:

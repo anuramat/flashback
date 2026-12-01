@@ -11,7 +11,8 @@ rule.
 
 A separate consumer of the CLI. Planned: a darktable Lua panel that
 shells out to `flashback`, shows results in darktable's own grid, and
-leaves rating to darktable.
+leaves rating to darktable. Faces are labelled in the
+[window](window.md).
 
 ## Open points
 
@@ -23,6 +24,14 @@ leaves rating to darktable.
     0.15;
   - the similarity a face needs to take a name, 0.45, and the distance
     at which unnamed faces are grouped, 0.55.
+
+- The face labelling window:
+  - opening the whole library at once needs faster grouping in
+    `flashback`;
+  - making the crops during `scan` would show them at once, at the
+    cost of a larger store, a derived output and a rescan;
+  - the constants: 256 pixels and the factor 1.5 of a crop, 2048
+    pixels of a preview, 32 faces per `crops` call.
 
 ## Gaps
 

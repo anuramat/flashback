@@ -126,6 +126,8 @@ change of face model.
 - `flashback label NAME FACE...` -- the faces are `NAME`. Replaces an
   earlier positive label on the same face.
 - `flashback label --not NAME FACE...` -- the faces are not `NAME`.
+  Removes a positive label for `NAME` on the same face; the face's
+  other labels stay.
 - `flashback unlabel FACE...` -- removes every label on the faces.
 - `flashback rename OLD NEW` -- renames a person in all labels.
 

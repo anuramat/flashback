@@ -82,21 +82,27 @@ def locate(cache: sqlite3.Connection, face: str) -> tuple[str, list[float]]:
     return fingerprint, found[int(index)]["box"].tolist()
 
 
-def unlabel(
+def remove_labels(
     state: sqlite3.Connection,
     fingerprint: str,
     box: Sequence[float],
-    positive_only: bool = False,
+    name: str | None = None,
+    negative: bool = False,
 ) -> int:
-    """Removes the labels on a face; returns how many."""
+    """Removes the positive labels on a face, for one name or for any; returns how many.
+
+    With `negative`, the negative labels are removed as well.
+    """
     rows = state.execute(
-        "SELECT rowid, negative, x1, y1, x2, y2 FROM label WHERE fingerprint = ?",
+        "SELECT rowid, name, negative, x1, y1, x2, y2 FROM label WHERE fingerprint = ?",
         (fingerprint,),
     )
     removed = [
         (rowid,)
-        for rowid, negative, *labelled in rows.fetchall()
-        if iou(labelled, box) >= MATCH_IOU and not (positive_only and negative)
+        for rowid, labelled_name, labelled_negative, *labelled in rows.fetchall()
+        if iou(labelled, box) >= MATCH_IOU
+        and name in (None, labelled_name)
+        and (negative or not labelled_negative)
     ]
     state.executemany("DELETE FROM label WHERE rowid = ?", removed)
     return len(removed)

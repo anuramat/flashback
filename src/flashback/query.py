@@ -1,6 +1,5 @@
 """The commands that only read stored output."""
 
-import argparse
 import statistics
 from collections import defaultdict
 from datetime import datetime
@@ -11,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from flashback import faces, store
+from flashback.faces import locate, remove_labels
 from flashback.store import Record
 
 # best-shot rule, to be tuned on real bursts
@@ -30,7 +30,7 @@ def tree(vectors: list[np.ndarray]) -> tuple[np.ndarray, list[int]]:
     return linkage, hierarchy.leaves_list(linkage).tolist()
 
 
-def cut(linkage: np.ndarray, order: list[int], distance: float) -> list[list[int]]:
+def flat(linkage: np.ndarray, order: list[int], distance: float) -> list[list[int]]:
     """The flat clusters of a tree at a distance, in tree order."""
     from scipy.cluster import hierarchy
 
@@ -44,10 +44,10 @@ def similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(a.astype(np.float32) @ b.astype(np.float32))
 
 
-def info(args: argparse.Namespace) -> list[dict[str, Any]]:
+def info(paths: list[str]) -> list[dict[str, Any]]:
     names = faces.Names()
     documents = []
-    for path, fingerprint, outputs in store.records(args.paths)[0]:
+    for path, fingerprint, outputs in store.records(paths)[0]:
         document = {"path": path, "fingerprint": fingerprint} | {
             name: output for name, output in outputs.items() if name not in store.ARRAYS
         }
@@ -60,11 +60,11 @@ def info(args: argparse.Namespace) -> list[dict[str, Any]]:
     return documents
 
 
-def clusters(args: argparse.Namespace) -> dict[str, Any]:
-    scanned, unscanned = store.records(args.paths, "embedding")
+def clusters(paths: list[str], cut: float | None = None) -> dict[str, Any]:
+    scanned, unscanned = store.records(paths, "embedding")
     linkage, order = tree([record.outputs["embedding"] for record in scanned])
-    if args.cut is not None:
-        groups = cut(linkage, order, args.cut)
+    if cut is not None:
+        groups = flat(linkage, order, cut)
         return {
             "clusters": [[scanned[leaf].path for leaf in group] for group in groups],
             "unscanned": unscanned,
@@ -78,14 +78,13 @@ def clusters(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def same_burst(a: Record, b: Record, args: argparse.Namespace) -> bool:
+def same_burst(a: Record, b: Record, max_gap: float, min_similarity: float) -> bool:
     before, after = a.outputs["meta"], b.outputs["meta"]
     gap = datetime.fromisoformat(after["time"]) - datetime.fromisoformat(before["time"])
     return (
         before["camera"] == after["camera"]
-        and gap.total_seconds() <= args.max_gap
-        and similarity(a.outputs["embedding"], b.outputs["embedding"])
-        >= args.min_similarity
+        and gap.total_seconds() <= max_gap
+        and similarity(a.outputs["embedding"], b.outputs["embedding"]) >= min_similarity
     )
 
 
@@ -119,15 +118,17 @@ def ranked(burst: list[Record]) -> dict[str, Any]:
     }
 
 
-def bursts(args: argparse.Namespace) -> dict[str, Any]:
+def bursts(
+    paths: list[str], max_gap: float = 2, min_similarity: float = 0.85
+) -> dict[str, Any]:
     scanned, unscanned = store.records(
-        args.paths, "meta", "embedding", "focus", "exposure", "faces"
+        paths, "meta", "embedding", "focus", "exposure", "faces"
     )
     timed = [record for record in scanned if record.outputs["meta"]["time"]]
     timed.sort(key=lambda record: itemgetter("camera", "time")(record.outputs["meta"]))
     runs: list[list[Record]] = []  # maximal runs of photos that belong together
     for record in timed:
-        if runs and same_burst(runs[-1][-1], record, args):
+        if runs and same_burst(runs[-1][-1], record, max_gap, min_similarity):
             runs[-1].append(record)
         else:
             runs.append([record])
@@ -137,21 +138,21 @@ def bursts(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def search(args: argparse.Namespace) -> dict[str, Any]:
+def search(query: str, paths: list[str], limit: int | None = None) -> dict[str, Any]:
     from flashback import models
 
-    scanned, unscanned = store.records(args.paths, "embedding")
-    query = models.embed_text(args.query, "cpu")  # one short text: no gain from a GPU
+    scanned, unscanned = store.records(paths, "embedding")
+    embedded = models.embed_text(query, "cpu")  # one short text: no gain from a GPU
     results = [
-        {"path": path, "similarity": similarity(outputs["embedding"], query)}
+        {"path": path, "similarity": similarity(outputs["embedding"], embedded)}
         for path, _, outputs in scanned
     ]
     results.sort(key=lambda result: -result["similarity"])
-    return {"results": results[: args.limit], "unscanned": unscanned}
+    return {"results": results[:limit], "unscanned": unscanned}
 
 
-def people(args: argparse.Namespace) -> dict[str, Any]:
-    scanned, unscanned = store.records(args.paths, "faces")
+def people(paths: list[str]) -> dict[str, Any]:
+    scanned, unscanned = store.records(paths, "faces")
     names = faces.Names()
     named = defaultdict(list)
     unnamed, embeddings = [], []
@@ -164,7 +165,7 @@ def people(args: argparse.Namespace) -> dict[str, Any]:
             else:
                 unnamed.append(entry)
                 embeddings.append(face["embedding"])
-    groups = cut(*tree(embeddings), UNNAMED_CUT)
+    groups = flat(*tree(embeddings), UNNAMED_CUT)
     return {
         "named": [
             {"name": name, "faces": found} for name, found in sorted(named.items())
@@ -177,32 +178,36 @@ def people(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def label(args: argparse.Namespace) -> dict[str, Any]:
+def names() -> list[str]:
+    """Every name that has a positive label, sorted as people sorts them."""
+    rows = store.state().execute("SELECT DISTINCT name FROM label WHERE NOT negative")
+    return sorted(name for (name,) in rows)
+
+
+def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]:
     cache, state = store.cache(), store.state()
     with state:
-        for fingerprint, box in (faces.locate(cache, face) for face in args.faces):
-            if not args.negative:
-                faces.unlabel(state, fingerprint, box, positive_only=True)
+        for fingerprint, box in (locate(cache, face) for face in faces):
+            # the positive labels it replaces or, if negative, contradicts
+            remove_labels(state, fingerprint, box, name if negative else None)
             state.execute(
                 "INSERT INTO label VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (fingerprint, *box, args.name, args.negative),
+                (fingerprint, *box, name, negative),
             )
-    return {"labelled": len(args.faces)}
+    return {"labelled": len(faces)}
 
 
-def unlabel(args: argparse.Namespace) -> dict[str, Any]:
+def unlabel(faces: list[str]) -> dict[str, Any]:
     cache, state = store.cache(), store.state()
     with state:
         removed = sum(
-            faces.unlabel(state, *faces.locate(cache, face)) for face in args.faces
+            remove_labels(state, *locate(cache, face), negative=True) for face in faces
         )
     return {"removed": removed}
 
 
-def rename(args: argparse.Namespace) -> dict[str, Any]:
+def rename(old: str, new: str) -> dict[str, Any]:
     state = store.state()
     with state:
-        renamed = state.execute(
-            "UPDATE label SET name = ? WHERE name = ?", (args.new, args.old)
-        )
+        renamed = state.execute("UPDATE label SET name = ? WHERE name = ?", (new, old))
     return {"renamed": renamed.rowcount}

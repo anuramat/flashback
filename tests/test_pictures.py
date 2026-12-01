@@ -1,0 +1,285 @@
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+from conftest import (
+    BLACK,
+    BLUE,
+    GREEN,
+    RED,
+    Run,
+    angle,
+    face,
+    halves,
+    jpeg,
+    jpeg_bytes,
+    put,
+    raw,
+    texture,
+)
+from PIL import Image
+
+from flashback import pictures, store
+
+pytestmark = pytest.mark.usefixtures("cache_home")
+
+
+def shows(file: str | None, point: tuple[int, int], colour: tuple[int, ...]) -> bool:
+    """Whether a picture has about that colour there; JPEG is not exact."""
+    assert file is not None
+    pixel = np.asarray(Image.open(file).convert("RGB"), int)[point[1], point[0]]
+    return bool(np.abs(pixel - colour).max() < 48)
+
+
+def stamps(files: list[str | None]) -> list[tuple[int, int]]:
+    return [(os.stat(file).st_ino, os.stat(file).st_mtime_ns) for file in files if file]
+
+
+@pytest.fixture
+def decoded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The paths of the photos decoded, in order."""
+    paths = []
+
+    class Counted(pictures.Photo):
+        def __init__(self, path: str) -> None:
+            paths.append(path)
+            super().__init__(path)
+
+    monkeypatch.setattr(pictures, "Photo", Counted)
+    return paths
+
+
+# window criterion 2
+def test_crops_show_the_faces(run: Run, photos: Path, cache_home: Path) -> None:
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    b = jpeg(photos / "b.jpg", halves(BLUE, BLACK))
+    run("scan", photos)
+    files = pictures.crops([f"{a}#1", f"{b}#0", f"{a}#0"])
+    # one file per face, in order, named after the photo and the box
+    fingerprints = [store.fingerprint(str(path)) for path in (a, b, a)]
+    boxes = ["5000-0-10000-10000", "0-0-5000-10000", "0-0-5000-10000"]
+    assert files == [
+        str(cache_home / "crops" / f"{fingerprint}-{box}.jpg")
+        for fingerprint, box in zip(fingerprints, boxes, strict=True)
+    ]
+    # nothing is left of the names the files were written under
+    assert sorted(os.listdir(cache_home / "crops")) == sorted(
+        Path(file).name for file in files if file
+    )
+    for file in files:
+        assert file is not None
+        with Image.open(file) as image:
+            assert (image.format, image.size) == ("JPEG", (256, 256))
+    # The square is 1.5 times the longer side of the box, 288 pixels, around
+    # its centre: a pixel of the crop is 9/8 pixels of the photo.
+    right, blue, left = files
+    assert shows(left, (128, 128), RED)  # the centre of the box
+    assert shows(left, (240, 128), GREEN)  # the neighbour, 190 pixels into the photo
+    for outside in ((4, 128), (128, 4), (128, 252), (4, 4)):
+        assert shows(left, outside, BLACK)
+    assert shows(right, (128, 128), GREEN)
+    assert shows(right, (4, 128), RED)
+    for outside in ((252, 128), (128, 4), (128, 252)):
+        assert shows(right, outside, BLACK)
+    assert shows(blue, (128, 128), BLUE)
+
+
+# window criterion 2
+def test_crop_of_a_rotated_raw_file(run: Run, photos: Path) -> None:
+    # red is on the left as stored, on top once oriented
+    preview = jpeg_bytes(halves(RED, GREEN), quality=95)
+    path = raw(photos / "a.nef", [preview], orientation=6)
+    run("scan", photos)
+    box = run("info", path)[0]["faces"][0]["box"]
+    assert box == [0, 0, 0.5, 1]  # of the oriented image, 192 x 256
+    (file,) = pictures.crops([f"{path}#0"])
+    # the square has a side of 384 pixels: a pixel of the crop is 1.5 of the photo
+    assert shows(file, (128, 85), RED)
+    assert shows(file, (128, 171), GREEN)
+    assert shows(file, (160, 85), RED)  # the other half of the oriented image
+    for outside in ((10, 128), (250, 128), (128, 10), (128, 250)):
+        assert shows(file, outside, BLACK)
+
+
+def test_crop_follows_the_box(run: Run, photos: Path) -> None:
+    """A wide box away from the edges: the crop is centred on it."""
+    image = Image.new("RGB", (400, 300), BLACK)
+    image.paste(RED, (100, 100, 200, 140))
+    image.paste(GREEN, (0, 0, 60, 60))
+    path = jpeg(photos / "a.jpg", image)
+    db = store.cache()
+    store.save(
+        db, store.fingerprint(str(path)), "faces", face([1], (0.25, 1 / 3, 0.5, 7 / 15))
+    )
+    db.commit()
+    (file,) = pictures.crops([f"{path}#0"])
+    # the square has a side of 150 pixels and starts at (75, 45)
+    assert shows(file, (128, 128), RED)
+    for x, y in ((48, 99), (208, 99), (48, 157), (208, 157)):  # just inside the box
+        assert shows(file, (x, y), RED)
+    for x, y in ((36, 128), (220, 128), (128, 87), (128, 169)):  # just outside it
+        assert shows(file, (x, y), BLACK)
+    assert not shows(file, (4, 4), GREEN)  # (77, 47) of the photo
+
+
+# window criterion 3
+def test_crops_are_made_once(
+    run: Run, photos: Path, decoded: list[str], cache_home: Path
+) -> None:
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    b = jpeg(photos / "b.jpg", halves(GREEN, BLUE))
+    run("scan", photos)
+    faces = [f"{a}#0", f"{b}#1", f"{a}#1", f"{b}#0"]
+    files = pictures.crops(faces)
+    assert len(set(files)) == 4 and None not in files
+    assert sorted(decoded) == [str(a), str(b)]  # each photo once
+    before = stamps(files)
+    assert pictures.crops(faces) == files
+    assert stamps(files) == before
+    assert len(decoded) == 2  # nothing was decoded
+    # only the missing crop of a photo is made
+    os.remove(files[2])  # type: ignore[arg-type]
+    assert pictures.crops(faces) == files
+    assert stamps(files)[:2] == before[:2] and stamps(files)[3] == before[3]
+    assert decoded[2:] == [str(a)]
+    assert len(os.listdir(cache_home / "crops")) == 4
+
+
+def test_identical_copies_share_their_crops(run: Run, photos: Path) -> None:
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    (photos / "copy.jpg").write_bytes(a.read_bytes())
+    run("scan", photos)
+    first, second = pictures.crops([f"{a}#0", f"{photos / 'copy.jpg'}#0"])
+    assert first == second and shows(first, (128, 128), RED)
+
+
+# window criterion 5
+def test_crops_that_cannot_be_made(
+    run: Run, photos: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    b = jpeg(photos / "b.jpg", halves(BLUE, RED))
+    run("scan", photos)
+    # scanned by some other means: it has faces, and bytes that are no image
+    broken = put(
+        photos / "broken.jpg",
+        faces=np.concatenate([face(angle(0)), face(angle(90), (0.6, 0.2, 0.8, 0.6))]),
+    )
+    unscanned = jpeg(photos / "unscanned.jpg", halves(GREEN, GREEN))
+    files = pictures.crops(
+        [
+            f"{broken}#0",
+            f"{a}#0",
+            f"{a}#2",  # no such index
+            f"{unscanned}#0",
+            f"{broken}#1",
+            f"{photos / 'missing.jpg'}#0",
+            f"{b}#0",
+        ]
+    )
+    assert [file is None for file in files] == [
+        True,
+        False,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert shows(files[1], (128, 128), RED) and shows(files[6], (128, 128), BLUE)
+    # the reasons are logged
+    log = capsys.readouterr().err
+    for path in (broken, f"{a}#2", f"{unscanned}#0", "missing.jpg#0"):
+        assert str(path) in log
+    with pytest.raises(Exception):  # noqa: B017 -- whatever the decoder raises
+        pictures.preview(str(broken))
+    with pytest.raises(FileNotFoundError):
+        pictures.preview(str(photos / "missing.jpg"))
+
+
+# window criterion 4
+def test_preview(photos: Path, cache_home: Path, decoded: list[str]) -> None:
+    wide = Image.new("RGB", (4096, 1024), GREEN)
+    wide.paste(RED, (0, 0, 512, 512))
+    paths = {
+        "wide": jpeg(photos / "wide.jpg", wide),
+        "small": jpeg(photos / "small.jpg", halves(RED, GREEN)),
+        "exact": jpeg(photos / "exact.jpg", Image.new("RGB", (1024, 2048), BLUE)),
+    }
+    files = {name: pictures.preview(str(path)) for name, path in paths.items()}
+    # named by fingerprint; the photos were never scanned
+    assert files == {
+        name: str(cache_home / "previews" / f"{store.fingerprint(str(path))}.jpg")
+        for name, path in paths.items()
+    }
+    sizes = {}
+    for name, file in files.items():
+        with Image.open(file) as image:
+            assert image.format == "JPEG"
+            sizes[name] = image.size
+    # scaled down to 2048 pixels, never enlarged
+    assert sizes == {"wide": (2048, 512), "small": (256, 192), "exact": (1024, 2048)}
+    assert shows(files["wide"], (128, 128), RED)
+    assert shows(files["wide"], (1024, 128), GREEN)
+    assert shows(files["small"], (200, 96), GREEN)
+    # a file that exists is not made again
+    before = stamps(list(files.values()))
+    assert len(decoded) == 3
+    assert {name: pictures.preview(str(path)) for name, path in paths.items()} == files
+    assert stamps(list(files.values())) == before and len(decoded) == 3
+    assert len(os.listdir(cache_home / "previews")) == 3
+
+
+# window criterion 4
+@pytest.mark.parametrize(
+    ("orientation", "size", "red_corner"),
+    [(1, (256, 192), (0, 0)), (6, (192, 256), (1, 0)), (8, (192, 256), (0, 1))],
+)
+def test_preview_is_oriented(
+    photos: Path, orientation: int, size: tuple[int, int], red_corner: tuple[int, int]
+) -> None:
+    image = Image.new("RGB", (256, 192), BLACK)
+    image.paste(RED, (0, 0, 64, 64))  # top left as stored
+    files = [
+        pictures.preview(str(jpeg(photos / "a.jpg", image, orientation=orientation))),
+        # a RAW file: the largest preview, oriented as the containing file says
+        pictures.preview(
+            str(
+                raw(
+                    photos / "b.nef",
+                    [
+                        jpeg_bytes(Image.new("RGB", (64, 48), GREEN)),
+                        jpeg_bytes(image, exif=Image.Exif(), quality=95),
+                    ],
+                    orientation=orientation,
+                )
+            )
+        ),
+    ]
+    for file in files:
+        with Image.open(file) as preview:
+            assert preview.size == size
+        x, y = (red_corner[0] * (size[0] - 1), red_corner[1] * (size[1] - 1))
+        assert shows(file, (x, y), RED)
+        assert shows(file, (size[0] // 2, size[1] // 2), BLACK)
+
+
+def test_preview_of_a_raw_file_without_preview_fails(photos: Path) -> None:
+    path = photos / "a.nef"
+    path.write_bytes(b"II*\0" + (8).to_bytes(4, "little") + bytes(6))
+    with pytest.raises(ValueError):
+        pictures.preview(str(path))
+
+
+def test_pictures_leave_the_photos_alone(run: Run, photos: Path) -> None:
+    from conftest import snapshot
+
+    a = jpeg(photos / "a.jpg", halves(RED, GREEN))
+    r = raw(photos / "r.nef", [jpeg_bytes(texture())])
+    run("scan", photos)
+    before = snapshot(photos)
+    pictures.crops([f"{a}#0", f"{a}#1", f"{r}#0"])
+    pictures.preview(str(a))
+    pictures.preview(str(r))
+    assert snapshot(photos) == before
