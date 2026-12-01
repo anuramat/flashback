@@ -1,0 +1,91 @@
+# flashback -- photo analysis CLI
+
+`flashback` analyses photos once, stores the per-photo model output keyed by
+file content, and answers questions that span photos -- similarity
+clusters, bursts with a best shot, text search, people -- from the stored
+output.
+
+It has no UI. The CLI and its JSON output are a consumer's only
+interface.
+
+- [docs/commands.md](docs/commands.md) -- the commands and what they print
+- [docs/outputs.md](docs/outputs.md) -- what is computed for a photo
+- [docs/store.md](docs/store.md) -- fingerprints and the two databases
+- [docs/todo.md](docs/todo.md) -- what is not done yet, and open points
+
+## Invariants
+
+1. `flashback` MUST NOT create, modify or delete anything in or under a
+   photo directory: no sidecars, no thumbnails, no index files.
+2. Records are keyed by a fingerprint of the file's bytes. Paths are
+   never stored. Moving or renaming a photo costs nothing; byte-identical
+   copies share one record.
+3. Model output is a cache: a pure function of the file's bytes and the
+   producer that computed it. Deleting it loses compute time only.
+4. User state (face labels) lives in a separate store and does not
+   depend on any model or model version.
+5. `scan` is the only command that runs models on photos. Every other
+   command only reads stored output; `search` additionally runs the text
+   model on the query string.
+6. Commands other than `scan` and `search` MUST NOT import PyTorch or
+   any model library, and SHOULD answer for one photo in under 200 ms.
+
+## Non-goals
+
+- Any UI, server or long-running mode.
+- Ratings, tags, captions, albums, or any metadata writing (EXIF, XMP).
+- Duplicate detection, bracket and panorama detection, auto-culling.
+- Decoding RAW sensor data.
+- Merging two stores, garbage-collecting records of deleted photos.
+- Multiple users.
+
+## Terms
+
+- **photo**: one supported image file.
+- **set**: the photos named by a command's `PATH` arguments.
+- **output**: one named per-photo result, e.g. `embedding`.
+- **producer**: what computed an output, as an id string
+  `NAME@VERSION`, e.g. `faces-buffalo_l@1`. The id is a constant in the
+  code; it MUST be bumped whenever the model, its weights or its
+  preprocessing change.
+- **current**: an output whose stored producer id equals the one in the
+  running code. Anything else is treated as missing.
+
+## Implementation
+
+Python and PyTorch. One installable package with a `flashback` console
+script. The embedding model uses a GPU when PyTorch finds one;
+everything else runs on the CPU. Model weights are downloaded on first
+use into `$XDG_CACHE_HOME/flashback/`; there is no other network access.
+
+The loading of a model MUST sit behind one function, so that a
+long-running mode can be added later without restructuring.
+
+## Acceptance criteria
+
+Each has a test marked `# acceptance criterion N`. `just check` runs
+them, except the last, which needs `just test -m slow`.
+
+1. Scanning a directory twice: the second run computes nothing.
+2. After renaming and moving scanned files, `scan` computes nothing
+   and `info` prints the same records under the new paths.
+3. A full scan and every query leave the photo directory byte-for-byte
+   and listing-for-listing unchanged.
+4. Interrupting a scan and running it again completes without
+   recomputing finished photos.
+5. Bumping one producer id recomputes that output only.
+6. `info`, `clusters`, `bursts`, `people`, `label`, `unlabel` and
+   `rename` run with PyTorch made unimportable.
+7. `clusters --cut` at increasing distances yields nested partitions,
+   and they equal the partitions obtained by cutting the tree output.
+8. In a burst where one frame is blurred and one is overexposed, the
+   blurred frame is not the best shot and the overexposed frame ranks
+   last. Changing `eyes_open`, `smile` or any second-stage score does
+   not change the ranking.
+9. After labelling one face of a person, `people` names that person's
+   other faces in the set; after `label --not` on one of them, that
+   face is no longer given the name.
+10. After deleting `cache.db` and rescanning, `people` prints the same
+    names as before.
+11. `search` ranks a photo matching the query above unrelated photos
+    (slow test, real model).
