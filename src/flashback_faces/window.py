@@ -124,10 +124,12 @@ class Window(Gtk.ApplicationWindow):
         self.stack.add_named(scrolled(self.grid), "grid")
         self.stack.add_named(view, "photo")
         self.status = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
+        self.progress = Gtk.ProgressBar()
+        GLib.timeout_add(100, self.pulse)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for side in ("top", "bottom", "start", "end"):
             main.set_property(f"margin-{side}", 6)
-        for widget in (bar, self.stack, self.status):
+        for widget in (bar, self.progress, self.stack, self.status):
             main.append(widget)
         self.set_child(
             Gtk.Paned(start_child=scrolled(self.sidebar), end_child=main, position=280)
@@ -236,8 +238,16 @@ class Window(Gtk.ApplicationWindow):
         elif then and not outcome.error:
             then(outcome.value)
 
+    def pulse(self) -> bool:
+        """Moves the progress bar while something runs; how far it is, nothing tells."""
+        if self.session.running:
+            self.progress.pulse()
+        return True
+
     def update(self) -> None:
         """The action controls are sensitive when their action is available."""
+        if not self.session.running:
+            self.progress.set_fraction(0)
         for button, action in self.buttons:
             button.set_sensitive(action() is not None)
         if self.session.running and self.entry.get_focus_child():

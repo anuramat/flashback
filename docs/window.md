@@ -132,6 +132,8 @@ On start, after every action, and on `F5`, the window calls
 - **Grid.** The faces of the selected row as crops. For a person:
   suggested faces first, then labelled faces, each in the order given;
   labelled faces have a green frame.
+- **Progress bar**, under the name entry. It moves while an action, a
+  face search, a refresh or a preview runs, and is empty otherwise.
 - **Status line.** "N photos are not scanned" when `unscanned` is not
   empty, and the error of the last action if it failed.
 
@@ -300,6 +302,8 @@ hand.
   faces, 0.2 s with 4,000, 4 s with 15,000, 14 s with 28,000, where it
   needs 7 GB of memory. Meanwhile the window keeps the rows it showed,
   with the action controls insensitive.
+- The progress bar shows that something runs, not how far it is: most
+  of a refresh is one library call.
 - Suggested faces are not ordered by how sure the match is; `people`
   does not return the similarity.
 - The first face search of a window takes 3 to 7 s longer than the
