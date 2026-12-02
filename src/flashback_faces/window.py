@@ -118,10 +118,11 @@ class Window(Gtk.ApplicationWindow):
         view.append(self.path)
         view.append(photo)
 
+        self.notice = Gtk.Label()
         self.stack = Gtk.Stack(vexpand=True)
+        self.stack.add_named(self.notice, "empty")  # first: shown until a listing is
         self.stack.add_named(scrolled(self.grid), "grid")
         self.stack.add_named(view, "photo")
-        self.stack.add_named(Gtk.Label(label="No faces in these photos"), "empty")
         self.status = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END)
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for side in ("top", "bottom", "start", "end"):
@@ -245,6 +246,7 @@ class Window(Gtk.ApplicationWindow):
         self.find.set_label("End search" if self.session.likeness else "Find face...")
         self.find.set_sensitive(not self.session.running)
         self.status.set_label(self.session.status)
+        self.notice.set_label(self.session.notice)
 
     def show_listing(self) -> None:
         session = self.session

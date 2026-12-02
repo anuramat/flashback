@@ -134,7 +134,10 @@ On start, after every action, and on `F5`, the window calls
 - **Status line.** "N photos are not scanned" when `unscanned` is not
   empty, and the error of the last action if it failed.
 
-When the listing has no faces, the grid says so.
+While there is no row, the place of the grid says why: "Loading
+faces..." while a refresh runs, as on start, and "No faces in these
+photos" after one that listed none. After a refresh that failed it is
+empty.
 
 ### Face search
 
@@ -282,6 +285,9 @@ hand.
     of their likeness, shows it in each row and selects the first row.
     The order holds after an action; ending the search restores the
     order of `people`.
+19. While there is no row, the window says that the faces are loading
+    until the refresh is done, then that there are none; nothing after
+    a refresh that failed.
 
 ## Known limitations
 

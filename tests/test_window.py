@@ -141,6 +141,23 @@ def test_listing_without_faces(photos: Path) -> None:
     assert session.decide(False) is None and session.wanted([]) == []
 
 
+# window criterion 19
+def test_notice(photos: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    jpeg(photos / "a.jpg")
+    session = Session([str(photos)])
+    perform = session.start(Action())
+    # the first listing may take a minute
+    assert session.rows == [] and session.notice == "Loading faces..."
+    session.show(perform())
+    assert session.notice == "No faces in these photos"
+    perform = session.start(Action())  # F5
+    assert session.notice == "Loading faces..."
+    # a listing that failed does not tell whether there are faces
+    monkeypatch.setattr(query, "people", lambda paths: 1 / 0)
+    session.show(perform())
+    assert session.notice == "" and "ZeroDivisionError" in session.status
+
+
 # window criterion 10
 def test_name_a_group(shoot: Path) -> None:
     session = opened(shoot)

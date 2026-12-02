@@ -147,6 +147,13 @@ class Session:
         unscanned = f"{self.unscanned} photos are not scanned" * bool(self.unscanned)
         return " -- ".join(filter(None, (unscanned, self.error)))
 
+    @property
+    def notice(self) -> str:
+        """What stands in place of the grid while there is no row."""
+        if self.running:
+            return "Loading faces..."
+        return "" if self.error else "No faces in these photos"
+
     def choose(self, position: int) -> None:
         """Selects a row."""
         self.position, self.selected = position, []
