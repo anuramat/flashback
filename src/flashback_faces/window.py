@@ -229,9 +229,9 @@ class Window(Gtk.ApplicationWindow):
         self.update()
 
     def done(self, outcome: Outcome, then: Callable[[Any], None] | None) -> None:
-        self.session.show(outcome)
+        listed = self.session.show(outcome)
         self.update()
-        if outcome.listing:
+        if listed:
             self.show_listing()
         elif then and not outcome.error:
             then(outcome.value)

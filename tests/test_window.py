@@ -643,7 +643,7 @@ def test_failing_face_search(shoot: Path, tmp_path: Path) -> None:
     assert session.status == "" and session.likeness
 
 
-def test_face_search_with_a_failing_refresh(
+def test_face_search_makes_no_refresh(
     shoot: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     session = opened(shoot)
@@ -652,15 +652,20 @@ def test_face_search_with_a_failing_refresh(
     def fail(paths: list[str]) -> Any:
         raise OSError("no store")
 
-    with monkeypatch.context() as patched:
-        patched.setattr(query, "people", fail)
-        image = jpeg(tmp_path / "selfie.jpg", halves(BLACK, BLUE))
-        do(session, session.search(str(image)))
-        # the window keeps what it showed
-        assert session.status == "OSError: no store" and shown(session) == before
-    do(session, Action())  # F5: the rows of the search
-    assert shown(session)[0] == (None, BLUE_GROUP)
+    # the listing of a large shoot takes long, and a search does not change it
+    monkeypatch.setattr(query, "people", fail)
+    image = jpeg(tmp_path / "selfie.jpg", halves(BLACK, BLUE))
+    perform = session.start(session.search(str(image)) or Action())
+    assert session.show(perform())  # there are new rows to show
+    assert session.status == "" and shown(session)[0] == (None, BLUE_GROUP)
     assert session.rows[0].likeness == pytest.approx(1, abs=0.01)
+    assert do(session, session.search(None)).listing is None
+    assert session.status == "" and shown(session) == before
+    # a search that fails has ended, even if the refresh after it fails too
+    do(session, session.search(str(image)))
+    do(session, session.search(str(shoot / "d.jpg")))
+    assert session.status == f"LookupError: no face in {shoot / 'd.jpg'}"
+    assert session.likeness == {} and shown(session) == before
 
 
 def session_of_every_action(shoot: Path) -> Session:

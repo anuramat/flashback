@@ -46,7 +46,9 @@ class Action(NamedTuple):
     question: str = ""  # to be confirmed before anything is done
     renamed: str | None = None  # the name the call gives the selected person
     refresh: bool = True  # False: the listing is refreshed only if the call fails
-    search: bool = False  # the call returns the likeness of the faces, or none of it
+    # The call returns the likeness of the faces, or none of it: the rows
+    # already listed are put in order.
+    search: bool = False
 
 
 class Outcome(NamedTuple):
@@ -126,6 +128,8 @@ def crops(faces: list[str]) -> dict[str, str | None]:
 class Session:
     def __init__(self, paths: list[str]) -> None:
         self.paths = paths
+        # the last result of people
+        self.listing: dict[str, Any] = {"named": [], "unnamed": [], "unscanned": []}
         self.rows: list[Row] = []
         self.names: list[str] = []
         self.unscanned = 0
@@ -193,7 +197,7 @@ class Session:
         if self.running:
             return None
         call = partial(query.likeness, image, self.paths) if image else dict
-        return Action(call, search=True)
+        return Action(call, refresh=False, search=True)
 
     def view(self, face: Face) -> Action:
         """The file to show the photo of a face from."""
@@ -204,16 +208,20 @@ class Session:
         self.running += 1
         return partial(perform, self.paths, action)
 
-    def show(self, outcome: Outcome) -> None:
-        """Ends an action: takes in what the worker thread handed back."""
+    def show(self, outcome: Outcome) -> bool:
+        """Ends an action: takes in what the worker thread handed back.
+
+        Tells whether there are new rows to show.
+        """
         self.running -= 1
         self.error = outcome.error
         if outcome.action.search:
             self.likeness = outcome.value or {}
-        if not outcome.listing:
-            return
-        listing, self.names = outcome.listing
-        new, old = rows(listing, self.likeness), self.row
+        if outcome.listing:
+            self.listing, self.names = outcome.listing
+        elif not outcome.action.search:
+            return False
+        new, old = rows(self.listing, self.likeness), self.row
         if outcome.action.search:
             position = 0
         elif old and old.name is None:
@@ -227,10 +235,11 @@ class Session:
             name = outcome.action.renamed or (old and old.name)
             names = [row.name for row in new]
             position = names.index(name) if name in people(new) else self.position
-        self.rows, self.unscanned = new, len(listing["unscanned"])
+        self.rows, self.unscanned = new, len(self.listing["unscanned"])
         self.choose(max(min(position, len(new) - 1), 0))
         # what could not be made is asked for again
         self.crops = {face: file for face, file in self.crops.items() if file}
+        return True
 
     def wanted(self, visible: Iterable[str]) -> list[str]:
         """The faces to make the next crops of, the most urgent first."""

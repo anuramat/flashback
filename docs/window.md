@@ -153,9 +153,10 @@ empty.
 - The button reads "End search"; it, or `Ctrl+F`, ends the search, and
   the rows are in the order of the listing again.
 
-A search starts and ends as an action does: one at a time, followed by
-a refresh, after which the first row is selected. A search that fails
-has ended.
+A search starts and ends as an action does, one at a time, but without
+a refresh: the rows of the listing are put in the new order, and the
+first row is selected. A search that fails has ended, and is followed
+by a refresh.
 
 ### Selection
 
