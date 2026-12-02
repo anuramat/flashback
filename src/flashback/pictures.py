@@ -37,6 +37,8 @@ ORIENTATIONS = {
     7: Image.Transpose.TRANSVERSE,
     8: Image.Transpose.ROTATE_90,
 }
+# the file types decoded as they are; of any other, an embedded preview is
+DECODED = {"JPEG", "PNG"}
 EXIFTOOL = threading.Lock()  # its process answers one thread at a time
 CROP_SIDE = 256
 CROP_SCALE = 1.5  # the side of a crop over the longer side of the face's box
@@ -66,7 +68,7 @@ class Photo:
     @cached_property
     def image(self) -> Image.Image:
         """The analysed image."""
-        if self.tags["FileType"] == "JPEG":
+        if self.tags["FileType"] in DECODED:
             source = self.path
         else:
             previews = read(*PREVIEWS, self.path)

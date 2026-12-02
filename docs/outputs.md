@@ -29,7 +29,8 @@ channel <= 1, `median` the median luma in 0..1.
 
 ## Analysed image
 
-- JPEG: the file itself.
+- JPEG: the file itself. So is a PNG, which is not a photo but may be
+  the image of the window's face search.
 - RAW: the largest embedded JPEG preview. The sensor data is not
   decoded.
 

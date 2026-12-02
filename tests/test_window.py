@@ -543,6 +543,10 @@ def test_likeness(
         "a.jpg#1",
         "b.jpg#0",
     ]
+    # so is a PNG, such as a screenshot, which is no photo
+    png = tmp_path / "selfie.png"
+    halves(BLACK, BLUE).convert("RGBA").save(png)
+    assert [face for face, value in likeness(png).items() if value == 1] == ["c.jpg#1"]
     with pytest.raises(LookupError, match="no face in "):
         likeness(shoot / "d.jpg")
 

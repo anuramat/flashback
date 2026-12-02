@@ -68,7 +68,8 @@ list sorted as `people` sorts names.
 of the set to the largest face of `image`, as a mapping from face to
 cosine similarity.
 
-- `image` is any photo; it need not be scanned or belong to the set.
+- `image` is a photo or a PNG image; it need not be scanned or belong
+  to the set.
 - It runs the face models on the image, as `scan` would, and stores
   nothing: no record, no crop. It is the only function here that
   imports the model libraries.
@@ -305,7 +306,7 @@ hand.
   loaded.
 - A face search takes the largest face of the image and does not show
   which one that was; an image of several people has to be cropped
-  first. Only JPEG and NEF images are accepted.
+  first. Only JPEG, PNG and NEF images are accepted.
 - Forget removes negative labels along with positive ones.
 - Crops and previews of deleted photos are never removed.
 - Installing the distribution pulls in GTK.
