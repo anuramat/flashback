@@ -1,5 +1,7 @@
 import os
 import shutil
+import signal
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -310,3 +312,17 @@ def test_pictures_leave_the_photos_alone(run: Run, photos: Path) -> None:
     pictures.preview(str(a))
     pictures.preview(str(r))
     assert snapshot(photos) == before
+
+
+def test_exiftool_outlives_the_interrupt_of_a_terminal(photos: Path) -> None:
+    """Ctrl-C reaches every process of the terminal, and whoever waits for the
+    answer of an exiftool that died of it waits forever."""
+    path = str(jpeg(photos / "a.jpg"))
+    assert pictures.read("-FileType", path)["FileType"] == "JPEG"  # starts it
+    process = pictures.exiftool()._process
+    assert process
+    os.kill(process.pid, signal.SIGINT)
+    with pytest.raises(subprocess.TimeoutExpired):
+        process.wait(timeout=0.5)
+    assert pictures.read("-FileType", path)["FileType"] == "JPEG"
+    assert pictures.exiftool()._process is process  # not one started anew

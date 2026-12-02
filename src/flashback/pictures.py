@@ -3,6 +3,7 @@
 import base64
 import io
 import os
+import signal
 import sys
 import tempfile
 import threading
@@ -45,9 +46,21 @@ CROP_SCALE = 1.5  # the side of a crop over the longer side of the face's box
 PREVIEW_SIDE = 2048
 
 
+class ExifTool(ExifToolHelper):
+    def run(self) -> None:
+        """Starts exiftool with SIGINT blocked.
+
+        A terminal sends its Ctrl-C to exiftool too, and a thread waiting for
+        the answer of an exiftool that died would wait forever.
+        """
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        super().run()
+        signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+
 @cache
-def exiftool() -> ExifToolHelper:
-    return ExifToolHelper(common_args=["-b", "-d", "%Y-%m-%dT%H:%M:%S%3f"])
+def exiftool() -> ExifTool:
+    return ExifTool(common_args=["-b", "-d", "%Y-%m-%dT%H:%M:%S%3f"])
 
 
 def read(*arguments: str) -> dict[str, Any]:
