@@ -24,7 +24,8 @@ unchanged. `-` is not accepted.
    in the session; it writes no file of its own, so closing and
    reopening it shows the same.
 3. The window never scans. It MUST NOT import PyTorch or any model
-   library; only `likeness`, called for a face search, imports them.
+   library; only `likeness`, called for a face search, imports them,
+   in the process that makes the window's calls.
 4. The `flashback` package MUST NOT import the window's package or GTK.
 
 ## Non-goals
@@ -254,12 +255,22 @@ The window shows the files that `crops` returns.
   entry shows a broken-image icon and is not requested again until the
   next refresh.
 
-### Threads
+### Process and thread
 
-No call into `flashback` runs on the GTK main thread: `people` can take
-a second and a `crops` call several. Actions, face searches, refreshes
-and previews run in order on one thread, `crops` calls on a second one,
-so that crops do not delay actions.
+No call into `flashback` runs on the GTK main thread, and the window
+scrolls, repaints and resizes at all times.
+
+- Actions, face searches, refreshes and previews run in order in one
+  process of their own, started with the window; a thread of the
+  window waits for each. Made on that thread, they would keep the
+  Python interpreter to themselves for seconds on end, while faces are
+  grouped or the model libraries are loaded, and the window would
+  stand still.
+- `crops` calls run on a second thread, so that crops do not delay
+  actions; they mostly wait for files.
+- The process ends with the window, however that ends. If the process
+  dies, the action it was performing fails, and so does every later
+  one.
 
 ### Errors
 
@@ -276,9 +287,13 @@ introspection data.
 - `flashback_faces.session` decides what is shown and which calls an
   action makes. It MUST NOT import GTK, so that it is tested without a
   display. `flashback_faces.window` holds the widgets, which only
-  present it, and the two threads.
-- Both threads live as long as the window: exiftool dies with the
-  thread that started it.
+  present it, the two threads and the process.
+- The threads and the process live as long as the window: exiftool
+  dies with the thread that started it, and the face models stay
+  loaded.
+- The process is started afresh, not as a copy of the window's, and
+  loads the module of the entry point, `flashback_faces`. That module
+  therefore loads GTK only when the window is opened.
 
 ## Acceptance criteria
 
@@ -346,6 +361,10 @@ hand.
 22. The faces of a photo are those of the listing on it, each with its
     name, marked if it is only suggested. A click on one selects it in
     the row that lists it, with the filter All.
+23. The calls of actions are made by another process, which loads
+    neither GTK nor a model library and ends when the window's end of
+    the connection closes. Once it has died, an action fails with an
+    error and leaves the rows as they were.
 
 ## Known limitations
 
@@ -358,6 +377,10 @@ hand.
   with the action controls insensitive.
 - The progress bar shows that something runs, not how far it is: most
   of a refresh is one library call.
+- If the process that makes the calls dies, as when grouping the faces
+  of a very large set runs out of memory, the status line says so, and
+  the window has to be opened again: the process is not started a
+  second time.
 - A suggested face shows its similarity, but not the labelled face it
   comes from.
 - Labels on photos outside the paths given are not shown; only Rename

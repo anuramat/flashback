@@ -1,7 +1,9 @@
 """The window without its widgets: what it shows and which calls it makes."""
 
 import json
+import multiprocessing
 import os
+import pickle
 import subprocess
 import sys
 from pathlib import Path
@@ -51,9 +53,13 @@ def shoot(run: Run, photos: Path) -> Path:
 
 
 def do(session: Session, action: Action | None) -> sessions.Outcome:
-    """An action as the window carries it out, the worker's part included."""
+    """An action as the window carries it out, the worker's part included.
+
+    The call goes to another process and its outcome comes back, both pickled.
+    """
     assert action is not None
-    outcome = session.start(action)()
+    perform = pickle.loads(pickle.dumps(session.start(action)))
+    outcome = pickle.loads(pickle.dumps(perform()))
     session.show(outcome)
     assert session.running == 0
     return outcome
@@ -904,6 +910,50 @@ def test_photo_directory_is_left_unchanged(run: Run, photos: Path) -> None:
     pictures.preview(str(photos / "sub" / "r.nef"))
     pictures.preview(str(photos / "sub" / "unscanned.jpg"))
     assert snapshot(photos) == before
+
+
+def loaded() -> list[str]:
+    """Which of the libraries that the calls must do without are loaded."""
+    return sorted({"gi", "torch", "onnxruntime"} & sys.modules.keys())
+
+
+# window criterion 23
+def test_calls_are_made_in_another_process(shoot: Path) -> None:
+    query.label("Alice", [f"{shoot / 'a.jpg'}#0"])
+    spawn = multiprocessing.get_context("spawn")
+    ours, theirs = spawn.Pipe()
+    process = spawn.Process(target=sessions.serve, args=(theirs,), daemon=True)
+    process.start()
+    theirs.close()
+    session = Session([str(shoot)])
+    outcome = sessions.relay(ours, Action(), session.start(Action()))
+    assert session.show(outcome) and outcome.error == ""
+    assert shown(session) == shown(opened(shoot))
+    action = session.view(session.rows[0].faces[0])
+    outcome = sessions.relay(ours, action, session.start(action))
+    assert not session.show(outcome) and session.running == 0
+    assert Path(outcome.value).parent.name == "previews"
+    # the process is not this one, and has loaded neither GTK nor the models
+    for call, answers in ((os.getpid, [process.pid]), (loaded, [[]])):
+        ours.send(call)
+        assert ours.recv() in answers
+    # once it has died, an action fails: the rows stay, the status line says so
+    process.kill()
+    for _ in range(2):
+        action = Action()
+        outcome = sessions.relay(ours, action, session.start(action))
+        assert outcome == sessions.Outcome(action, None, None, outcome.error)
+        assert outcome.error.startswith("The process that makes the calls has died (")
+        assert not session.show(outcome) and session.status == outcome.error
+    assert shown(session) == shown(opened(shoot))
+    # and it ends by itself when the window's end of the connection is closed
+    ours, theirs = spawn.Pipe()
+    process = spawn.Process(target=sessions.serve, args=(theirs,), daemon=True)
+    process.start()
+    theirs.close()
+    ours.close()
+    process.join(10)
+    assert process.exitcode == 0
 
 
 # window criterion 7

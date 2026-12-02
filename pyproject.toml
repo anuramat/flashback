@@ -19,7 +19,7 @@ dependencies = [
 
 [project.scripts]
 flashback = "flashback.cli:main"
-flashback-faces = "flashback_faces.window:main"
+flashback-faces = "flashback_faces:main"
 
 [dependency-groups]
 dev = ["pygobject-stubs", "pytest"]

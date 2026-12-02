@@ -4,6 +4,7 @@ It also finds a person by an image of their face.
 """
 
 import argparse
+import multiprocessing
 import queue
 import threading
 from collections.abc import Callable
@@ -33,6 +34,8 @@ from flashback_faces.session import (  # noqa: E402
     Outcome,
     Session,
     crops,
+    relay,
+    serve,
 )
 
 CROP, ICON = 128, 48  # pixels of a crop in the grid and in the sidebar
@@ -76,6 +79,14 @@ class Window(Gtk.ApplicationWindow):
         self.session = Session(paths)
         # actions, refreshes and previews wait for one another, crops do not
         self.actions, self.cropper = Worker(), Worker()
+        # The actions' thread only waits: a process makes their calls. A thread
+        # that groups faces or loads the models keeps the interpreter to itself,
+        # and the window would not even repaint. The process is started afresh,
+        # as a copy of this one would hold GTK's state.
+        spawn = multiprocessing.get_context("spawn")
+        self.remote, served = spawn.Pipe()
+        spawn.Process(target=serve, args=(served,), daemon=True).start()
+        served.close()  # ours: the wait for an answer ends if the process dies
         self.cropping = False  # a crops call is being made
         self.cells: Shown = {}  # of the grid
         self.icons: Shown = {}  # of the sidebar
@@ -276,7 +287,8 @@ class Window(Gtk.ApplicationWindow):
 
     def start(self, action: Action, then: Callable[[Any], None] | None = None) -> None:
         """Hands an action to its thread; `then` takes what its call returned."""
-        self.actions.submit(self.session.start(action), partial(self.done, then=then))
+        call = partial(relay, self.remote, action, self.session.start(action))
+        self.actions.submit(call, partial(self.done, then=then))
         self.update()
 
     def done(self, outcome: Outcome, then: Callable[[Any], None] | None) -> None:

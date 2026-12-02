@@ -1,8 +1,10 @@
 """What the window shows and which calls its actions make; no GTK here."""
 
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from functools import partial
 from itertools import chain, islice
+from multiprocessing.connection import Connection
 from typing import Any, NamedTuple
 
 from flashback import pictures, query
@@ -175,6 +177,23 @@ def perform(paths: list[str], action: Action) -> Outcome:
         listing, failure = attempt(lambda: (query.people(paths), query.label_counts()))
         error = error or failure
     return Outcome(action, value, listing, error)
+
+
+def serve(calls: Connection) -> None:
+    """A process of its own: makes the calls it is sent, sends back what they return.
+
+    It ends when the other end of the connection does.
+    """
+    with suppress(EOFError, OSError):
+        while True:
+            calls.send(calls.recv()())
+
+
+def relay(calls: Connection, action: Action, perform: Callable[[], Outcome]) -> Outcome:
+    """Has the process at the other end perform an action; it fails if that has died."""
+    outcome, error = attempt(lambda: (calls.send(perform), calls.recv())[1])
+    died = f"The process that makes the calls has died ({error})"
+    return outcome or Outcome(action, None, None, died)
 
 
 def crops(faces: list[str]) -> dict[str, str | None]:
