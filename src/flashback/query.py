@@ -23,10 +23,16 @@ UNNAMED_CUT = 0.55
 def tree(vectors: list[np.ndarray]) -> tuple[np.ndarray, list[int]]:
     """Average-linkage tree on cosine distance: SciPy linkage matrix and leaf order."""
     from scipy.cluster import hierarchy  # slow to import
+    from scipy.spatial.distance import squareform
 
     if len(vectors) < 2:
         return np.empty((0, 4)), list(range(len(vectors)))
-    linkage = hierarchy.linkage(np.array(vectors, float), "average", "cosine")
+    # one matrix product: SciPy's pairwise distances take many times longer
+    unit = np.array(vectors, np.float32)
+    unit /= np.linalg.norm(unit, axis=1, keepdims=True)
+    # rounding puts the distance of equal vectors just below zero
+    distances = np.clip(1 - squareform(unit @ unit.T, checks=False), 0, None)
+    linkage = hierarchy.linkage(distances, "average")
     return linkage, hierarchy.leaves_list(linkage).tolist()
 
 

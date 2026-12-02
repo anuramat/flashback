@@ -288,8 +288,10 @@ hand.
 - A crop that `scan` did not make needs its photo decoded once, about
   0.1 s per photo on one thread. A large group fills in over several
   seconds the first time.
-- Every action recomputes the listing: about 0.02 s with 600 unnamed
-  faces, 0.9 s with 4,000, 14 s with 15,000.
+- Every action recomputes the listing: about 0.01 s with 600 unnamed
+  faces, 0.2 s with 4,000, 4 s with 15,000, 14 s with 28,000, where it
+  needs 7 GB of memory. Meanwhile the window keeps the rows it showed,
+  with the action controls insensitive.
 - Suggested faces are not ordered by how sure the match is; `people`
   does not return the similarity.
 - The first face search of a window takes 3 to 7 s longer than the
