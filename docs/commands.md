@@ -125,13 +125,18 @@ Alice" -- and no embedding. A label is matched to a detected face by
 box overlap (intersection over union >= 0.5), so labels survive a
 change of face model.
 
-- `flashback label NAME FACE...` -- the faces are `NAME`. Replaces an
-  earlier positive label on the same face.
-- `flashback label --not NAME FACE...` -- the faces are not `NAME`.
-  Removes a positive label for `NAME` on the same face; the face's
-  other labels stay.
-- `flashback unlabel FACE...` -- removes every label on the faces.
+A face is labelled as being one name, or else as not being each of
+several, never both: that it is Alice says that it is nobody else.
+
+- `flashback label NAME FACE...` -- the faces are `NAME`. Replaces
+  every label on the same face.
+- `flashback label --not NAME FACE...` -- the faces are not `NAME`. A
+  face labelled `NAME` loses that label; a face labelled as someone
+  else is left as it is. Said twice, it is stored once.
+- `flashback unlabel [--name NAME] FACE...` -- removes every label on
+  the faces, or only those about `NAME`.
 - `flashback rename OLD NEW` -- renames a person in all labels.
+- `flashback delete NAME` -- removes every label of a person.
 
 **Resolution**, used by `people` and `info`:
 
@@ -150,12 +155,25 @@ distance 0.55:
 ```json
 {"named": [{"name": "Alice",
             "faces": [{"path": "a.nef", "face": 0, "box": [0.41, 0.22, 0.53, 0.40],
-                       "labelled": true}]}],
- "unnamed": [[{"path": "b.nef", "face": 1, "box": [0.10, 0.30, 0.18, 0.44]}]],
+                       "rejected": [], "labelled": true, "similarity": null},
+                      {"path": "c.nef", "face": 0, "box": [0.30, 0.25, 0.44, 0.47],
+                       "rejected": ["Bob"], "labelled": false, "similarity": 0.62}],
+            "rejected": [{"path": "b.nef", "face": 1, "box": [0.10, 0.30, 0.18, 0.44],
+                          "rejected": ["Alice"]}]}],
+ "unnamed": [[{"path": "b.nef", "face": 1, "box": [0.10, 0.30, 0.18, 0.44],
+               "rejected": ["Alice"]}]],
  "unscanned": []}
 ```
 
-`unnamed` is ordered by group size, largest first.
+- `rejected` of a face is the names it is labelled as not being,
+  sorted.
+- `similarity` is that of a face named by rule 3 to the nearest
+  reference of its name; `null` for a labelled face.
+- `rejected` of a person is the faces of the set labelled as not being
+  that person. Each is also listed where it resolves: under another
+  name, or in `unnamed`. A person with such faces is listed even with
+  no `faces`.
+- `named` is ordered by name, `unnamed` by group size, largest first.
 
 If `cache.db` is deleted, labels are kept but names resolve again only
 after the labelled photos have been rescanned.

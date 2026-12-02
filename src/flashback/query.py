@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from flashback import faces, store
-from flashback.faces import locate, remove_labels
+from flashback.faces import labels, locate, remove_labels
 from flashback.store import Record
 
 # best-shot rule, to be tuned on real bursts
@@ -59,7 +59,7 @@ def info(paths: list[str]) -> list[dict[str, Any]]:
         }
         if "faces" in outputs:
             document["faces"] = [
-                faces.describe(face, *names.resolve(fingerprint, face))
+                faces.describe(face, *names.resolve(fingerprint, face)[:2])
                 for face in outputs["faces"]
             ]
         documents.append(document)
@@ -160,21 +160,30 @@ def search(query: str, paths: list[str], limit: int | None = None) -> dict[str, 
 def people(paths: list[str]) -> dict[str, Any]:
     scanned, unscanned = store.records(paths, "faces")
     names = faces.Names()
-    named = defaultdict(list)
+    named, refused = defaultdict(list), defaultdict(list)  # name -> faces
     unnamed, embeddings = [], []
     for path, fingerprint, outputs in scanned:
         for index, face in enumerate(outputs["faces"]):
-            entry = {"path": path, "face": index, "box": face["box"].tolist()}
-            name, labelled = names.resolve(fingerprint, face)
+            name, labelled, similarity, rejected = names.resolve(fingerprint, face)
+            box = face["box"].tolist()
+            entry = {"path": path, "face": index, "box": box, "rejected": rejected}
             if name:
-                named[name].append(entry | {"labelled": labelled})
+                known = {"labelled": labelled, "similarity": similarity}
+                named[name].append(entry | known)
             else:
                 unnamed.append(entry)
                 embeddings.append(face["embedding"])
+            for other in rejected:
+                refused[other].append(entry)
     groups = flat(*tree(embeddings), UNNAMED_CUT)
     return {
         "named": [
-            {"name": name, "faces": found} for name, found in sorted(named.items())
+            {
+                "name": name,
+                "faces": named.get(name, []),
+                "rejected": refused.get(name, []),
+            }
+            for name in sorted(named.keys() | refused.keys())
         ],
         "unnamed": [
             [unnamed[leaf] for leaf in sorted(group)]
@@ -184,10 +193,10 @@ def people(paths: list[str]) -> dict[str, Any]:
     }
 
 
-def names() -> list[str]:
-    """Every name that has a positive label, sorted as people sorts them."""
-    rows = store.state().execute("SELECT DISTINCT name FROM label WHERE NOT negative")
-    return sorted(name for (name,) in rows)
+def label_counts() -> dict[str, int]:
+    """The number of labels of every name, in the order in which people lists names."""
+    rows = store.state().execute("SELECT name, count(*) FROM label GROUP BY name")
+    return dict(sorted(rows))
 
 
 def likeness(image: str, paths: list[str]) -> dict[str, float]:
@@ -209,23 +218,31 @@ def likeness(image: str, paths: list[str]) -> dict[str, float]:
 
 
 def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]:
+    """A face is labelled as one name, or else as not being each of several."""
     cache, state = store.cache(), store.state()
+    labelled = 0
     with state:
         for fingerprint, box in (locate(cache, face) for face in faces):
-            # the positive labels it replaces or, if negative, contradicts
+            found = labels(state, fingerprint, box)
+            if negative and any(
+                other != name and not rejected for _, other, rejected in found
+            ):
+                continue  # it is someone else, which says as much
+            # a name replaces every label, a rejection those about its name
             remove_labels(state, fingerprint, box, name if negative else None)
             state.execute(
                 "INSERT INTO label VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (fingerprint, *box, name, negative),
             )
-    return {"labelled": len(faces)}
+            labelled += 1
+    return {"labelled": labelled}
 
 
-def unlabel(faces: list[str]) -> dict[str, Any]:
+def unlabel(faces: list[str], name: str | None = None) -> dict[str, Any]:
     cache, state = store.cache(), store.state()
     with state:
         removed = sum(
-            remove_labels(state, *locate(cache, face), negative=True) for face in faces
+            remove_labels(state, *locate(cache, face), name) for face in faces
         )
     return {"removed": removed}
 
@@ -235,3 +252,10 @@ def rename(old: str, new: str) -> dict[str, Any]:
     with state:
         renamed = state.execute("UPDATE label SET name = ? WHERE name = ?", (new, old))
     return {"renamed": renamed.rowcount}
+
+
+def delete(name: str) -> dict[str, Any]:
+    state = store.state()
+    with state:
+        deleted = state.execute("DELETE FROM label WHERE name = ?", (name,))
+    return {"deleted": deleted.rowcount}

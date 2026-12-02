@@ -15,9 +15,25 @@ import gi
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import (  # noqa: E402
+    Gdk,
+    Gio,
+    GLib,
+    GObject,
+    Gtk,
+    Pango,
+    PangoCairo,
+)
 
-from flashback_faces.session import Action, Face, Outcome, Session, crops  # noqa: E402
+from flashback_faces.session import (  # noqa: E402
+    FILTERS,
+    Action,
+    Face,
+    Outcome,
+    Session,
+    crops,
+)
 
 CROP, ICON = 128, 48  # pixels of a crop in the grid and in the sidebar
 # a crop that has not arrived is an empty square, a labelled face has a frame
@@ -63,7 +79,8 @@ class Window(Gtk.ApplicationWindow):
         self.cropping = False  # a crops call is being made
         self.cells: Shown = {}  # of the grid
         self.icons: Shown = {}  # of the sidebar
-        self.box = [0.0, 0.0, 0.0, 0.0]  # of the face whose photo is shown
+        self.shot = ""  # the path of the photo that is shown
+        self.pictured: list[Face] = []  # the faces of that photo
 
         self.people = Gtk.SingleSelection(model=Gtk.StringList())
         self.chosen = self.people.connect("notify::selected", self.choose)
@@ -73,24 +90,39 @@ class Window(Gtk.ApplicationWindow):
 
         self.entry = Gtk.Entry(hexpand=True, placeholder_text="Name")
         self.entry.connect("activate", self.enter)
+        self.entry.connect("changed", lambda _entry: self.update())
         self.names = Gtk.ListStore(str)
         self.entry.set_completion(Gtk.EntryCompletion(model=self.names, text_column=0))
         bar = Gtk.Box(spacing=6)
         bar.append(self.entry)
-        # label, key in the grid, the action
+        # what the grid shows of a person, on a line of its own with Delete person
+        person = Gtk.Box(spacing=6)
+        filters = Gtk.Box(css_classes=["linked"], hexpand=True)
+        person.append(filters)
+        self.filters = []
+        for choice in FILTERS:
+            toggle = Gtk.ToggleButton(label=choice, active=not self.filters)
+            toggle.set_group(self.filters[0] if self.filters else None)
+            toggle.connect("toggled", self.sift, choice)
+            filters.append(toggle)
+            self.filters.append(toggle)
+        # label, key in the grid or the photo, the action, the line it is on
         controls = (
-            ("Confirm", Gdk.KEY_c, partial(self.session.decide, False)),
-            ("Not this person", Gdk.KEY_n, partial(self.session.decide, True)),
-            ("Forget", Gdk.KEY_Delete, self.session.forget),
+            ("Rename", None, self.rename, bar),  # F2, wherever the focus is
+            ("Confirm", Gdk.KEY_c, partial(self.session.decide, False), bar),
+            ("Not this person", Gdk.KEY_n, partial(self.session.decide, True), bar),
+            ("Forget", Gdk.KEY_Delete, self.session.forget, bar),
+            ("Delete person", None, self.session.delete, person),
         )
         self.buttons = []  # with the action of each
-        self.keys = {}  # key in the grid -> action
-        for label, key, action in controls:
+        self.keys = {}  # key -> action
+        for label, key, action, line in controls:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda _button, action=action: self.act(action()))
-            bar.append(button)
+            line.append(button)
             self.buttons.append((button, action))
-            self.keys[key] = action
+            if key:
+                self.keys[key] = action
         self.find = Gtk.Button()
         self.find.connect("clicked", self.find_face)
         bar.append(self.find)
@@ -103,15 +135,20 @@ class Window(Gtk.ApplicationWindow):
             max_columns=32,
         )
         self.grid.connect("activate", self.view)
-        grid_keys = Gtk.EventControllerKey()
-        grid_keys.connect("key-pressed", self.grid_key)
-        self.grid.add_controller(grid_keys)
 
         self.path = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.START)
         # focusable: the pane would keep Escape to itself if the focus fell to it
         self.photo = Gtk.Picture(can_shrink=True, vexpand=True, focusable=True)
-        self.outline = Gtk.DrawingArea()
-        self.outline.set_draw_func(self.draw_outline)
+        for widget in (self.grid, self.photo):  # where the keys of the actions act
+            action_keys = Gtk.EventControllerKey()
+            action_keys.connect("key-pressed", self.action_key)
+            widget.add_controller(action_keys)
+        self.outline = Gtk.DrawingArea(has_tooltip=True)
+        self.outline.set_draw_func(self.draw_outlines)
+        self.outline.connect("query-tooltip", self.describe)
+        click = Gtk.GestureClick()
+        click.connect("pressed", self.go)
+        self.outline.add_controller(click)
         photo = Gtk.Overlay(child=self.photo)
         photo.add_overlay(self.outline)
         view = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
@@ -129,7 +166,7 @@ class Window(Gtk.ApplicationWindow):
         main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for side in ("top", "bottom", "start", "end"):
             main.set_property(f"margin-{side}", 6)
-        for widget in (bar, self.progress, self.stack, self.status):
+        for widget in (bar, person, self.progress, self.stack, self.status):
             main.append(widget)
         self.set_child(
             Gtk.Paned(start_child=scrolled(self.sidebar), end_child=main, position=280)
@@ -138,7 +175,16 @@ class Window(Gtk.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self.key)
         self.add_controller(keys)
+        # before the name entry takes Ctrl+A, which it keeps for a text it has
+        early = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        early.connect("key-pressed", self.early_key)
+        self.add_controller(early)
         self.start(Action())
+
+    @property
+    def viewing(self) -> bool:
+        """Whether the photo view is open."""
+        return self.stack.get_visible_child_name() == "photo"
 
     def factory(
         self,
@@ -163,7 +209,8 @@ class Window(Gtk.ApplicationWindow):
         row = self.session.rows[item.get_position()]
         box = cast(Gtk.Box, item.get_child())
         cast(Gtk.Label, box.get_last_child()).set_label(row.caption)
-        self.icons[item] = cast(Gtk.Image, box.get_first_child()), row.face.id
+        face = row.face.id if row.face else ""
+        self.icons[item] = cast(Gtk.Image, box.get_first_child()), face
         self.paint(*self.icons[item])
 
     def crop(self, side: int = CROP) -> Gtk.Widget:
@@ -177,9 +224,10 @@ class Window(Gtk.ApplicationWindow):
         return image
 
     def bind_face(self, item: Gtk.ListItem) -> None:
-        face = self.session.rows[self.session.position].faces[item.get_position()]
+        face = self.session.shown[item.get_position()]
         image = cast(Gtk.Image, item.get_child())
         (image.add_css_class if face.labelled else image.remove_css_class)("labelled")
+        image.set_tooltip_text(face.details)
         self.cells[item] = image, face.id
         self.paint(image, face.id)
 
@@ -212,7 +260,8 @@ class Window(Gtk.ApplicationWindow):
         """Starts an action that is available, once it is confirmed."""
         if action and action.question:
             dialog = Gtk.AlertDialog(message=action.question, cancel_button=0)
-            dialog.set_buttons(["Cancel", "Merge"])
+            # a question begins with the verb of what it asks about
+            dialog.set_buttons(["Cancel", action.question.split()[0]])
             dialog.choose(
                 self,
                 None,
@@ -265,37 +314,54 @@ class Window(Gtk.ApplicationWindow):
             self.people.set_model(Gtk.StringList.new(captions))
             self.people.set_selected(session.position)
         self.names.clear()
-        for name in session.names:
+        for name in session.counts:
             self.names.append([name])
         self.show_row()
+        self.pictured = session.on(self.shot)
+        self.outline.queue_draw()
         if session.row:
             self.sidebar.scroll_to(session.position, Gtk.ListScrollFlags.NONE, None)
             if session.row.name is not None:
-                self.grid.grab_focus()
+                (self.photo if self.viewing else self.grid).grab_focus()
+
+    def show_faces(self) -> None:
+        """The faces of the selected row that the filter lets through, in the grid."""
+        faces = [face.id for face in self.session.shown]
+        self.faces.set_model(Gtk.StringList.new(faces))
+        self.request_crops()
 
     def show_row(self) -> None:
         """The selected row: its faces in the grid, its name in the entry."""
         row = self.session.row
-        faces = [face.id for face in row.faces] if row else []
-        self.faces.set_model(Gtk.StringList.new(faces))
+        self.show_faces()
         self.entry.set_text((row and row.name) or "")
-        self.stack.set_visible_child_name("grid" if row else "empty")
+        if not self.viewing:  # an action leaves the photo open
+            self.stack.set_visible_child_name("grid" if row else "empty")
         if row and row.name is None:
             self.entry.grab_focus()
-        self.request_crops()
 
     def choose(self, *_: Any) -> None:
         self.session.choose(self.people.get_selected())
         self.show_row()
         self.update()
 
+    def sift(self, toggle: Gtk.ToggleButton, choice: str) -> None:
+        if toggle.get_active() and choice != self.session.filter:
+            self.session.sift(choice)
+            self.show_faces()
+            self.update()
+
     def select(self, *_: Any) -> None:
         selected = self.faces.get_selection()
         self.session.select(selected.get_nth(i) for i in range(selected.get_size()))
         self.update()
+        self.outline.queue_draw()  # the selected faces stand out on the photo
 
     def enter(self, entry: Gtk.Entry) -> None:
         self.act(self.session.enter(entry.get_text()))
+
+    def rename(self) -> Action | None:
+        return self.session.rename(self.entry.get_text())
 
     def find_face(self, *_: Any) -> None:
         """Ends the face search, or starts one with an image the user picks."""
@@ -313,53 +379,113 @@ class Window(Gtk.ApplicationWindow):
         self.act(self.session.search(file.get_path()))
 
     def view(self, _grid: Gtk.GridView, position: int) -> None:
-        face = self.session.rows[self.session.position].faces[position]
+        self.faces.select_item(position, True)  # it is the one that stands out
+        face = self.session.shown[position]
         self.start(self.session.view(face), partial(self.show_photo, face))
 
     def show_photo(self, face: Face, file: str) -> None:
-        self.box = face.box
+        self.shot, self.pictured = face.path, self.session.on(face.path)
         self.photo.set_filename(file)
         self.path.set_label(face.path)
         self.outline.queue_draw()
         self.stack.set_visible_child_name("photo")
         self.photo.grab_focus()
 
-    def draw_outline(
-        self, _area: Gtk.DrawingArea, context: cairo.Context, width: int, height: int
-    ) -> None:
-        """The box of the face, on the photo as the picture fits it."""
-        photo = self.photo.get_paintable()
-        if not photo:
-            return
+    def placed(self, box: list[float]) -> tuple[float, float, float, float]:
+        """A box of the photo as the picture fits it: its corner, width and height."""
+        photo = cast(Gdk.Paintable, self.photo.get_paintable())
         size = photo.get_intrinsic_width(), photo.get_intrinsic_height()
-        scale = min(width / size[0], height / size[1])
+        area = self.outline.get_width(), self.outline.get_height()
+        scale = min(area[0] / size[0], area[1] / size[1])
         x1, y1, x2, y2 = (
             (area - side * scale) / 2 + fraction * side * scale
-            for fraction, side, area in zip(
-                self.box, size * 2, (width, height) * 2, strict=True
-            )
+            for fraction, side, area in zip(box, size * 2, area * 2, strict=True)
         )
-        context.rectangle(x1, y1, x2 - x1, y2 - y1)
-        context.set_source_rgb(1, 0.8, 0)
-        context.set_line_width(2)
-        context.stroke()
+        return x1, y1, x2 - x1, y2 - y1
 
-    def grid_key(self, _controller: Any, key: int, _code: int, _state: Any) -> bool:
+    def draw_outlines(
+        self, area: Gtk.DrawingArea, context: cairo.Context, _width: int, _height: int
+    ) -> None:
+        """The box of every face of the photo, with its name; the selected stand out."""
+        for face in self.pictured:
+            x, y, width, height = self.placed(face.box)
+            selected = face in self.session.selected
+            context.set_source_rgb(*((1, 0.8, 0) if selected else (1, 1, 1)))
+            context.set_line_width(3 if selected else 1)
+            context.rectangle(x, y, width, height)
+            context.stroke()
+            # the name under the box, on a backdrop; above the edge of the picture
+            name = area.create_pango_layout(face.caption)
+            wide, high = name.get_pixel_size()
+            top = min(y + height, area.get_height() - high)
+            context.rectangle(x, top, wide, high)
+            context.set_source_rgba(0, 0, 0, 0.6)
+            context.fill()
+            context.set_source_rgb(1, 1, 1)
+            context.move_to(x, top)
+            PangoCairo.show_layout(context, name)
+
+    def face_at(self, x: float, y: float) -> Face | None:
+        """The face of the photo under the pointer; the smallest, if boxes overlap."""
+
+        def size(face: Face) -> float:
+            left, top, width, height = self.placed(face.box)
+            inside = left <= x <= left + width and top <= y <= top + height
+            return width * height if inside else float("inf")
+
+        face = min(self.pictured, key=size, default=None)
+        return face if face and size(face) < float("inf") else None
+
+    def describe(
+        self, _area: Any, x: int, y: int, _keyboard: bool, tooltip: Gtk.Tooltip
+    ) -> bool:
+        face = self.face_at(x, y)
+        tooltip.set_text(face and face.details)
+        return face is not None
+
+    def go(self, _gesture: Any, _presses: int, x: float, y: float) -> None:
+        """A click on a face of the photo selects it, in the row that lists it."""
+        face = self.face_at(x, y)
+        if not face:
+            return
+        self.filters[0].set_active(True)
+        self.session.go(face)
+        with self.people.handler_block(self.chosen):
+            self.people.set_selected(self.session.position)
+        self.show_row()
+        self.faces.select_item(self.session.shown.index(face), True)
+        self.sidebar.scroll_to(self.session.position, Gtk.ListScrollFlags.NONE, None)
+
+    def action_key(self, _controller: Any, key: int, _code: int, _state: Any) -> bool:
         if key in self.keys:
             self.act(self.keys[key]())
         return key in self.keys
+
+    def early_key(
+        self, _controller: Any, key: int, _code: int, state: Gdk.ModifierType
+    ) -> bool:
+        select_all = (
+            key == Gdk.KEY_a
+            and bool(state & Gdk.ModifierType.CONTROL_MASK)
+            and not (self.entry.get_focus_child() and self.entry.get_text())
+        )
+        if select_all:
+            self.faces.select_all()
+        return select_all
 
     def key(
         self, _controller: Any, key: int, _code: int, state: Gdk.ModifierType
     ) -> bool:
         if key == Gdk.KEY_F5:
             self.start(Action())
+        elif key == Gdk.KEY_F2:
+            self.act(self.rename())
         elif key == Gdk.KEY_f and state & Gdk.ModifierType.CONTROL_MASK:
             if self.find.get_sensitive():
                 self.find_face()
         elif key != Gdk.KEY_Escape:
             return False
-        elif self.stack.get_visible_child_name() == "photo":
+        elif self.viewing:
             self.stack.set_visible_child_name("grid")
             self.grid.grab_focus()
         else:

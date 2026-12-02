@@ -1,9 +1,10 @@
 # flashback-faces -- face labelling window
 
 `flashback-faces PATH...` opens a window on the faces of a set. It shows
-them as `flashback people` groups them and lets the user name groups,
-confirm or reject suggested names, and correct labels. A face search
-puts the person on a given image first.
+them as `flashback people` groups them and lets the user name faces,
+confirm or reject suggested names, and correct, rename and delete what
+is labelled, the rejections included. A face search puts the person on
+a given image first.
 
 It is a second package in this repository, `flashback_faces`, and calls
 the functions behind the `flashback` commands directly. It is sized for
@@ -32,16 +33,21 @@ unchanged. `-` is not accepted.
 - Undo.
 - Hiding faces that will never be named, such as strangers.
 - Drawing or editing face boxes.
-- Deleting a person.
+- Showing labels that match no face of the set, other than by the name
+  they are about.
 - Browsing, filtering or exporting photos by person.
 
 ## Terms
 
 - **listing**: the last result of `people` for the window's paths.
-- **row**: a person of the listing's `named`, or a group of its
-  `unnamed`.
-- **labelled face**: a face of a person with `labelled` true.
-- **suggested face**: a face of a person with `labelled` false.
+- **row**: a person of the listing's `named`, a group of its
+  `unnamed`, or a name of `label_counts()` that the listing lacks: a
+  person without a face in the set.
+- **labelled face**: a face of a person's `faces` with `labelled` true.
+- **suggested face**: a face of a person's `faces` with `labelled`
+  false.
+- **rejected face**: a face of a person's `rejected`: one labelled as
+  not being that person. It is also a face of the row it resolves to.
 - **likeness**: the cosine similarity of a face to the face searched
   for; of a row, the highest likeness of its faces.
 
@@ -54,15 +60,17 @@ parsed arguments, the window with its own:
 ```python
 people(paths)  # the document that `flashback people` prints
 label(name, faces, negative=False)
-unlabel(faces)
+unlabel(faces, name=None)
 rename(old, new)
+delete(name)
 ```
 
 A face is written `PATH#INDEX` here as well. Four more functions are
 there for the window only; they are not commands.
 
-**`query.names()`** returns every name that has a positive label, as a
-list sorted as `people` sorts names.
+**`query.label_counts()`** returns the number of labels of every name
+that has one, positive or negative, in any photo, as a mapping in the
+order in which `people` lists names.
 
 **`query.likeness(image, paths)`** returns the likeness of every face
 of the set to the largest face of `image`, as a mapping from face to
@@ -115,24 +123,35 @@ that neither function imports PyTorch; `scan` decodes through it.
 ### Listing
 
 On start, after every action, and on `F5`, the window calls
-`people(paths)` and `names()` and shows what they return.
+`people(paths)` and `label_counts()` and shows what they return.
 
 ### Layout
 
-- **Sidebar.** One row per person in `named`, then one row per group in
-  `unnamed`, both in the order given. A person's row shows the name, the
-  number of faces, the number of suggested faces if there are any, and
-  the crop of the first labelled face, or of the first face if none is
-  labelled. A group's row shows the number of faces and the crop of the
-  first face. During a face search every row also shows its likeness.
-  On start the first row is selected.
+- **Sidebar.** One row per person in `named`, then one per group in
+  `unnamed`, both in the order given, then one per person without a
+  face in the set, by name. A person's row shows the name, the number
+  of `faces`, of the suggested and of the rejected among them if there
+  are any, and the crop of the first labelled face, else of the first
+  face, else of the first rejected face, else none. A group's row shows
+  the number of faces and the crop of the first face. During a face
+  search every row with a face also shows its likeness. On start the
+  first row is selected.
 - **Name entry**, above the grid. It holds the person's name, or is
-  empty for a group. It completes from `names()`. When a group is
-  shown, it has the keyboard focus.
-- **Grid.** The faces of the selected row as crops. For a person:
-  suggested faces first, then labelled faces, each in the order given;
-  labelled faces have a green frame.
-- **Progress bar**, under the name entry. It moves while an action, a
+  empty for a group. It completes from the names of `label_counts()`.
+  When a group is shown, it has the keyboard focus.
+- **Filter**, under the name entry: one of All, Confirmed, Suggested
+  and Rejected, All on start. It says which faces of a person the grid
+  shows: the suggested and the labelled, the labelled, the suggested,
+  or the rejected. It stays as rows are chosen, and does not apply to
+  groups.
+- **Grid.** The faces of the selected row that the filter lets through,
+  as crops. For a person: suggested faces first, the most similar
+  first, then labelled faces in the order given; labelled faces have a
+  green frame. Rejected faces and those of a group are in the order
+  given. Hovering over a crop shows what else is known of the face: its
+  name, with a question mark and the similarity if it is suggested, the
+  names it is labelled as not being, and its path.
+- **Progress bar**, under the filter. It moves while an action, a
   face search, a refresh or a preview runs, and is empty otherwise.
 - **Status line.** "N photos are not scanned" when `unscanned` is not
   empty, and the error of the last action if it failed.
@@ -149,7 +168,8 @@ empty.
 
 - The rows, people and groups alike, are in the order of their
   likeness, highest first; rows of equal likeness keep the order of the
-  listing. The grid is as without a search.
+  listing, and rows without a face come last. The grid is as without a
+  search.
 - The order is kept through every refresh, from the one call: a face
   scanned since has the likeness -1.
 - The button reads "End search"; it, or `Ctrl+F`, ends the search, and
@@ -163,8 +183,10 @@ by a refresh.
 ### Selection
 
 The grid has a multiple selection: click, `Ctrl`+click, `Shift`+click,
-`Ctrl+A` for all faces shown, `Escape` for none. Choosing another row
-clears it, and so does a refresh.
+`Ctrl+A` for all faces shown, `Escape` for none. `Ctrl+A` selects them
+wherever the keyboard focus is, except in a name entry that holds text,
+which it selects instead. Choosing another row or another filter clears
+the selection, and so does a refresh.
 
 ### Actions
 
@@ -173,35 +195,52 @@ removed; `PERSON` is the name of the selected row.
 
 | Action | Trigger | Available | Calls |
 |---|---|---|---|
-| Name | `Enter` in the name entry | group, nothing selected, `NAME` not empty | `label(NAME, faces)` with every face of the group |
 | Name | `Enter` in the name entry | faces selected, `NAME` not empty | `label(NAME, faces)` with the selected faces |
-| Rename | `Enter` in the name entry | person, nothing selected, `NAME` not empty and not `PERSON` | `rename(PERSON, NAME)` |
+| Rename | button, `F2` | person, `NAME` not empty and not `PERSON` | `rename(PERSON, NAME)` |
 | Confirm | button, `c` | person, faces selected | `label(PERSON, faces)` with the selected faces |
 | Not this person | button, `n` | person, faces selected | `label(PERSON, faces, negative=True)` with the selected faces |
-| Forget | button, `Delete` | faces selected | `unlabel(faces)` with the selected faces |
+| Forget | button, `Delete` | faces selected | `unlabel(faces, PERSON)` with the selected faces; for a group, `unlabel(faces)` |
+| Delete person | button | person | `delete(PERSON)` |
 
-- `c`, `n` and `Delete` act when the grid has the keyboard focus.
-- Rename applies to every label of the person, also outside the set.
-  If `NAME` is already in `names()`, the two people are merged; the
-  window asks for confirmation first and calls nothing if it is
-  refused.
+- No action takes all faces of a row by itself: to name a group, its
+  faces are selected first, with `Ctrl+A`.
+- `c`, `n` and `Delete` act when the grid or the photo has the keyboard
+  focus.
+- Forget on a person's row removes only what the faces' labels say
+  about that person: the name of a labelled face, the rejection of a
+  rejected one. On a group's row it removes every label of the faces,
+  which are rejections.
+- Rename and Delete person apply to every label of the person, also
+  outside the set. If `NAME` is already in `label_counts()`, Rename
+  merges the two people. Before a merge and before Delete person the
+  window asks for confirmation, for the latter with the number of
+  labels, and calls nothing if it is refused.
 - After the call of an action, the listing is refreshed. One action
   runs at a time: until the refresh is done, the action controls are
   insensitive, while the window still scrolls and repaints.
 - After a refresh of a person, the selected row is the person of the
   same name (the new name after a rename); if that person is no longer
   listed, the row at the same position in the sidebar, or the last row.
-  The grid then has the keyboard focus.
+  The grid then has the keyboard focus, or the photo if it is shown.
 - After a refresh of a group, the selected row is the group at the same
   position among the groups; the last group if there are fewer; the
   last row if there is no group.
 
 ### Photo view
 
-Activating a face (double click, or `Enter` in the grid) shows its
-photo in place of the grid: the file from `preview(path)`, scaled to
-fit, with the box of that face outlined and the path shown. `Escape`
-returns to the grid with the selection unchanged.
+Activating a face (double click, or `Enter` in the grid) selects it
+and shows its photo in place of the grid: the file from
+`preview(path)`, scaled to fit, with the path shown.
+
+- Every face of the photo that the listing has is outlined, the
+  selected ones more boldly, with its name under the box: `Alice` if it
+  is labelled, `Alice?` if it is suggested, nothing if it has no name.
+- Hovering over a box shows what hovering over the face's crop shows.
+- A click on a box selects that face as the grid would: the row that
+  lists it becomes the selected row, the filter All, and the face the
+  selection. The actions then act on it.
+- An action leaves the photo shown; after its refresh the boxes are
+  those of the new listing. `Escape` returns to the grid.
 
 ### Crops
 
@@ -209,7 +248,7 @@ The window shows the files that `crops` returns.
 
 - Crops are requested in the background, 4 faces per call, so that
   they show as they are made, and one call at a time: first the faces
-  visible in the grid, then the rest of the selected row, then the
+  visible in the grid, then the rest of what the grid shows, then the
   faces shown in the sidebar, then every other face of the listing. The order is decided anew before each call.
 - A face whose crop has not arrived shows an empty square. A `None`
   entry shows a broken-image icon and is not requested again until the
@@ -247,8 +286,8 @@ Each has a test marked `# window criterion N`, run by `just check`
 without a display and with the fake models. The widgets are checked by
 hand.
 
-1. `names()` returns exactly the names that have a positive label,
-   sorted.
+1. `label_counts()` returns exactly the names that have a label, each
+   with the number of its labels, in the order of `people`.
 2. `crops` returns one file per face in order. Each is a 256 x 256 JPEG
    showing that face: for a face at the edge of the image the part
    outside is black, and for a rotated RAW file the crop comes from the
@@ -260,23 +299,27 @@ hand.
 5. With one undecodable photo among several, `crops` returns `None`
    for its faces and makes the others; `preview` of it raises.
 6. After `label --not NAME` on a face labelled `NAME`, `people` no
-   longer gives that face the name.
-7. The window's code other than its widgets and a face search, `names`,
-   `crops` and `preview` run with PyTorch made unimportable.
+   longer gives that face the name. Said twice, it is stored once.
+7. The window's code other than its widgets and a face search,
+   `label_counts`, `crops` and `preview` run with PyTorch made
+   unimportable.
 8. The window's code other than its widgets, and every `flashback`
    command, run with `gi` made unimportable.
 9. The rows are the people and groups of `people` in its order, with
    their counts; a person's faces list the suggested before the
    labelled.
-10. Naming a group with nothing selected labels all its faces; with a
-    selection, only the selected ones. The selected row is then the
-    group at the same position.
+10. Naming labels the selected faces, and nothing when none is
+    selected. After all faces of a group are named, the selected row is
+    the group at the same position.
 11. Confirm turns the selected suggested faces into labelled ones.
 12. After "Not this person" on suggested and on labelled faces, none of
-    them is listed under that person.
-13. Rename lists the person's faces under the new name. Onto an
-    existing name it asks first; refused, it calls nothing.
-14. Forget removes the labels of the selected faces.
+    them is among that person's faces: they are its rejected ones.
+    Confirm takes a rejection back.
+13. Rename lists the person's faces under the new name, with or
+    without a selection. Onto an existing name it asks first; refused,
+    it calls nothing.
+14. Forget removes the labels of the selected faces; on a person's row,
+    only those about that person.
 15. A failing call leaves the rows as `people` reports them and puts
     its error in the status line.
 16. A session of every action, a face search, `crops` and `preview`
@@ -292,6 +335,17 @@ hand.
 19. While there is no row, the window says that the faces are loading
     until the refresh is done, then that there are none; nothing after
     a refresh that failed.
+20. Each filter shows its faces of a person: the suggested and the
+    labelled, the labelled, the suggested, or those labelled as not
+    being that person; all the faces of a group. Choosing one clears
+    the selection, and the actions act on the faces it shows.
+21. A person whose faces in the set are all rejected has a row, and so
+    has a person with labels and no face in the set, after the groups.
+    Either can be renamed and deleted. Delete person asks first, with
+    the number of labels; confirmed, no label of that name is left.
+22. The faces of a photo are those of the listing on it, each with its
+    name, marked if it is only suggested. A click on one selects it in
+    the row that lists it, with the filter All.
 
 ## Known limitations
 
@@ -304,14 +358,18 @@ hand.
   with the action controls insensitive.
 - The progress bar shows that something runs, not how far it is: most
   of a refresh is one library call.
-- Suggested faces are not ordered by how sure the match is; `people`
-  does not return the similarity.
+- A suggested face shows its similarity, but not the labelled face it
+  comes from.
+- Labels on photos outside the paths given are not shown; only Rename
+  and Delete person reach them. Neither are labels that match no face,
+  as after a change of the face model.
+- Assigning a name drops the face's rejections: once the name is
+  removed, the face may be suggested the rejected names again.
 - The first face search of a window takes 3 to 7 s longer than the
   later ones: the model libraries are imported and the face models
   loaded.
 - A face search takes the largest face of the image and does not show
   which one that was; an image of several people has to be cropped
   first. Only JPEG, PNG and NEF images are accepted.
-- Forget removes negative labels along with positive ones.
 - Crops and previews of deleted photos are never removed.
 - Installing the distribution pulls in GTK.

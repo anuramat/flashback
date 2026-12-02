@@ -84,8 +84,8 @@ its own in [docs/window.md](docs/window.md).
 4. Interrupting a scan and running it again completes without
    recomputing finished photos.
 5. Bumping one producer id recomputes that output only.
-6. `info`, `clusters`, `bursts`, `people`, `label`, `unlabel` and
-   `rename` run with PyTorch made unimportable.
+6. `info`, `clusters`, `bursts`, `people`, `label`, `unlabel`, `rename`
+   and `delete` run with PyTorch made unimportable.
 7. `clusters --cut` at increasing distances yields nested partitions,
    and they equal the partitions obtained by cutting the tree output.
 8. In a burst where one frame is blurred and one is overexposed, the

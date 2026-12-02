@@ -436,6 +436,8 @@ def test_queries_run_without_model_libraries(
         ["label", "--not", "Alice", f"{paths[1]}#0"],
         ["people", photos],
         ["rename", "Alice", "Bob"],
+        ["unlabel", "--name", "Bob", f"{paths[1]}#0"],
+        ["delete", "Bob"],
         ["unlabel", f"{paths[0]}#0"],
     ):
         result = subprocess.run(
@@ -450,6 +452,8 @@ def test_queries_run_without_model_libraries(
     assert len(documents["bursts " + str(photos)]["bursts"]) == 1
     assert documents["people " + str(photos)]["named"][0]["name"] == "Alice"
     assert documents["rename Alice"] == {"renamed": 2}
+    assert documents["unlabel --name"] == {"removed": 1}
+    assert documents["delete Bob"] == {"deleted": 1}
     # the check has teeth: the commands that need a model do fail
     for argv in (["search", "red", photos], ["scan", photos]):
         result = subprocess.run(

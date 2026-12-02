@@ -56,12 +56,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", metavar="NAME")
     faces(p)
 
-    p = command("unlabel", "remove every label on the faces")
+    p = command("unlabel", "remove the labels on the faces")
+    p.add_argument("--name", metavar="NAME", help="only those about this name")
     faces(p)
 
     p = command("rename", "rename a person in all labels")
     p.add_argument("old", metavar="OLD")
     p.add_argument("new", metavar="NEW")
+
+    p = command("delete", "remove every label of a person")
+    p.add_argument("name", metavar="NAME")
 
     return parser
 

@@ -3,7 +3,7 @@
 import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 
@@ -82,30 +82,44 @@ def locate(cache: sqlite3.Connection, face: str) -> tuple[str, list[float]]:
     return fingerprint, found[int(index)]["box"].tolist()
 
 
+def labels(
+    state: sqlite3.Connection, fingerprint: str, box: Sequence[float]
+) -> list[tuple[int, str, int]]:
+    """The labels on a face: the row, the name and whether it is negative."""
+    rows = state.execute(
+        "SELECT rowid, name, negative, x1, y1, x2, y2 FROM label WHERE fingerprint = ?",
+        (fingerprint,),
+    )
+    return [
+        (rowid, name, negative)
+        for rowid, name, negative, *labelled in rows.fetchall()
+        if iou(labelled, box) >= MATCH_IOU
+    ]
+
+
 def remove_labels(
     state: sqlite3.Connection,
     fingerprint: str,
     box: Sequence[float],
     name: str | None = None,
-    negative: bool = False,
 ) -> int:
-    """Removes the positive labels on a face, for one name or for any; returns how many.
-
-    With `negative`, the negative labels are removed as well.
-    """
-    rows = state.execute(
-        "SELECT rowid, name, negative, x1, y1, x2, y2 FROM label WHERE fingerprint = ?",
-        (fingerprint,),
-    )
+    """Removes the labels on a face, about one name or about any; returns how many."""
     removed = [
         (rowid,)
-        for rowid, labelled_name, labelled_negative, *labelled in rows.fetchall()
-        if iou(labelled, box) >= MATCH_IOU
-        and name in (None, labelled_name)
-        and (negative or not labelled_negative)
+        for rowid, labelled, _ in labels(state, fingerprint, box)
+        if name in (None, labelled)
     ]
     state.executemany("DELETE FROM label WHERE rowid = ?", removed)
     return len(removed)
+
+
+class Resolved(NamedTuple):
+    """What the labels make of a face."""
+
+    name: str | None
+    labelled: bool  # the name comes from a label on that face
+    similarity: float | None  # to the nearest reference of the name, if suggested
+    rejected: list[str]  # the names it is labelled as not being
 
 
 class Names:
@@ -138,11 +152,11 @@ class Names:
                 names[negative].append(name)
         return names
 
-    def resolve(self, fingerprint: str, face: np.void) -> tuple[str | None, bool]:
-        """The name of a face, and whether it comes from a label on that face."""
+    def resolve(self, fingerprint: str, face: np.void) -> Resolved:
         positive, negative = self.labelled(fingerprint, face)
+        rejected = sorted(set(negative))
         if positive:
-            return positive[-1], True
+            return Resolved(positive[-1], True, None, rejected)
         embedding = face["embedding"].astype(np.float32)
         similarity, name = max(
             (
@@ -152,4 +166,6 @@ class Names:
             ),
             default=(0.0, None),
         )
-        return (name if similarity >= NAME_SIMILARITY else None), False
+        if similarity < NAME_SIMILARITY:
+            return Resolved(None, False, None, rejected)
+        return Resolved(name, False, similarity, rejected)

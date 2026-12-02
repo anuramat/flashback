@@ -10,16 +10,45 @@ from flashback import pictures, query
 BATCH = 4  # faces per crops call: few, so that crops show as they are made
 
 
+# what the grid shows of a person
+ALL, CONFIRMED, SUGGESTED, REJECTED = FILTERS = (
+    "All",  # the suggested and the confirmed
+    "Confirmed",
+    "Suggested",
+    "Rejected",
+)
+
+
 class Face(NamedTuple):
     id: str  # PATH#INDEX
     path: str
     box: list[float]
-    labelled: bool
+    name: str | None  # None: in a group
+    labelled: bool  # the name comes from a label on the face, not from a likeness
+    similarity: float | None  # of a suggested face to the nearest labelled one
+    rejected: list[str]  # the names it is labelled as not being
+
+    @property
+    def caption(self) -> str:
+        """Its name, with a question mark if that is only suggested."""
+        return f"{self.name}{'' if self.labelled else '?'}" * (self.name is not None)
+
+    @property
+    def details(self) -> str:
+        """What is known of it besides the name, for a tooltip."""
+        name = self.caption
+        if self.similarity is not None:
+            name += f", similarity {self.similarity:.2f}"
+        rejected = "not " + ", ".join(self.rejected) if self.rejected else ""
+        return "\n".join(filter(None, (name, rejected, self.path)))
 
 
 class Row(NamedTuple):
     name: str | None  # of a person; None for a group
-    faces: list[Face]  # as the grid shows them
+    # of the group, or those the person is the name of: the suggested first,
+    # the most similar of them first
+    faces: list[Face]
+    rejected: list[Face]  # labelled as not being the person
     likeness: float | None = None  # of its most alike face, during a face search
 
     @property
@@ -28,15 +57,25 @@ class Row(NamedTuple):
         if self.name is not None:
             suggested = sum(not face.labelled for face in self.faces)
             lines[0] += f", {suggested} suggested" * bool(suggested)
+            lines += [f"{len(self.rejected)} rejected"] * bool(self.rejected)
             lines.insert(0, self.name)
         if self.likeness is not None:
             lines.append(f"likeness {self.likeness:.2f}")
         return "\n".join(lines)
 
     @property
-    def face(self) -> Face:
-        """The face the sidebar shows."""
-        return next((face for face in self.faces if face.labelled), self.faces[0])
+    def face(self) -> Face | None:
+        """The face the sidebar shows; none of a person without a face in the set."""
+        confirmed = [face for face in self.faces if face.labelled]
+        return next(iter(confirmed or self.faces or self.rejected), None)
+
+    def shown(self, filter: str) -> list[Face]:
+        """The faces the grid shows; those of a group are all of one kind."""
+        if self.name is None or filter == ALL:
+            return self.faces
+        if filter == REJECTED:
+            return self.rejected
+        return [face for face in self.faces if face.labelled == (filter == CONFIRMED)]
 
 
 class Action(NamedTuple):
@@ -56,45 +95,64 @@ class Outcome(NamedTuple):
 
     action: Action
     value: Any  # of the call
-    listing: tuple[dict[str, Any], list[str]] | None  # people and names, if refreshed
+    # people and label_counts, if refreshed
+    listing: tuple[dict[str, Any], dict[str, int]] | None
     error: str  # of the call or else of the refresh, if one failed
 
 
-def rows(
-    listing: dict[str, Any], likeness: dict[str, float] | None = None
-) -> list[Row]:
-    """The people of a listing, then its groups; with a likeness, the most alike first.
+def identity(entry: dict[str, Any]) -> str:
+    return f"{entry['path']}#{entry['face']}"
 
-    A face without a likeness, scanned since the search, is the least alike.
+
+def rows(
+    listing: dict[str, Any],
+    names: Iterable[str] = (),
+    likeness: dict[str, float] | None = None,
+) -> list[Row]:
+    """The people of a listing, its groups, then the other names, without a face in it.
+
+    With a likeness, the most alike first. A face without one, scanned since the
+    search, is the least alike, and so is a row without a face.
     """
-    found = [(person["name"], person["faces"]) for person in listing["named"]]
-    found += [(None, group) for group in listing["unnamed"]]
+    found = [
+        (person["name"], person["faces"], person["rejected"])
+        for person in listing["named"]
+    ]
+    found += [(None, group, []) for group in listing["unnamed"]]
+    faces = {  # every face of the listing, as resolved
+        identity(entry): Face(
+            identity(entry),
+            entry["path"],
+            entry["box"],
+            name,
+            entry.get("labelled", False),
+            entry.get("similarity"),
+            entry["rejected"],
+        )
+        for name, entries, _ in found
+        for entry in entries
+    }
     shown = [
         Row(
             name,
-            sorted(  # the suggested faces first
-                (
-                    Face(
-                        f"{face['path']}#{face['face']}",
-                        face["path"],
-                        face["box"],
-                        face.get("labelled", False),
-                    )
-                    for face in faces
-                ),
-                key=lambda face: face.labelled,
+            sorted(
+                (faces[identity(entry)] for entry in entries),
+                key=lambda face: (face.labelled, -(face.similarity or 0)),
             ),
+            [faces[identity(entry)] for entry in rejected],
         )
-        for name, faces in found
+        for name, entries, rejected in found
     ]
+    listed = people(shown)
+    shown += [Row(name, [], []) for name in names if name not in listed]
     if not likeness:
         return shown
 
     def alike(row: Row) -> float:
-        return max(likeness.get(face.id, -1.0) for face in row.faces)
+        return max((likeness.get(face.id, -1.0) for face in row.faces), default=-1.0)
 
     ranked = sorted(shown, key=alike, reverse=True)
-    return [row._replace(likeness=alike(row)) for row in ranked]
+    return [row._replace(likeness=alike(row) if row.faces else None) for row in ranked]
 
 
 def people(shown: list[Row]) -> list[str]:
@@ -114,7 +172,7 @@ def perform(paths: list[str], action: Action) -> Outcome:
     value, error = attempt(action.call) if action.call else (None, "")
     listing = None
     if action.refresh or error:
-        listing, failure = attempt(lambda: (query.people(paths), query.names()))
+        listing, failure = attempt(lambda: (query.people(paths), query.label_counts()))
         error = error or failure
     return Outcome(action, value, listing, error)
 
@@ -130,11 +188,12 @@ class Session:
         self.paths = paths
         # the last result of people
         self.listing: dict[str, Any] = {"named": [], "unnamed": [], "unscanned": []}
+        self.counts: dict[str, int] = {}  # name -> how many labels it has, anywhere
         self.rows: list[Row] = []
-        self.names: list[str] = []
         self.unscanned = 0
         self.error = ""  # of the last action, if it failed
         self.position = 0  # of the selected row
+        self.filter = ALL  # what the grid shows of a person
         self.selected: list[Face] = []  # in the grid
         # face -> the file of its crop, None if it cannot be made
         self.crops: dict[str, str | None] = {}
@@ -158,26 +217,58 @@ class Session:
             return "Loading faces..."
         return "" if self.error else "No faces in these photos"
 
+    @property
+    def shown(self) -> list[Face]:
+        """The faces of the grid."""
+        return self.row.shown(self.filter) if self.row else []
+
     def choose(self, position: int) -> None:
         """Selects a row."""
         self.position, self.selected = position, []
 
+    def sift(self, filter: str) -> None:
+        """Chooses what the grid shows of a person."""
+        self.filter, self.selected = filter, []
+
     def select(self, positions: Iterable[int]) -> None:
         """Selects faces of the grid."""
-        self.selected = [self.rows[self.position].faces[i] for i in positions]
+        self.selected = [self.shown[i] for i in positions]
+
+    def go(self, face: Face) -> None:
+        """Selects a face in the row that lists it, with a filter that shows it."""
+        position = next(at for at, row in enumerate(self.rows) if face in row.faces)
+        self.position, self.filter, self.selected = position, ALL, [face]
+
+    def on(self, path: str) -> list[Face]:
+        """The faces of a photo."""
+        return [face for row in self.rows for face in row.faces if face.path == path]
 
     def enter(self, text: str) -> Action | None:
-        """Name or Rename, whichever the name entry stands for."""
+        """Name: the selected faces are NAME."""
+        name = text.strip()
+        if not name or not self.selected or self.running:
+            return None
+        return Action(partial(query.label, name, [face.id for face in self.selected]))
+
+    def rename(self, text: str) -> Action | None:
+        """Rename: the selected person is NAME from now on."""
         name, row = text.strip(), self.row
-        if not name or not row or self.running:
+        if not name or not row or row.name in (None, name) or self.running:
             return None
-        if self.selected or row.name is None:
-            faces = [face.id for face in self.selected or row.faces]
-            return Action(partial(query.label, name, faces))
-        if name == row.name:
-            return None
-        merge = f"Merge {row.name} into {name}?" * (name in self.names)
+        merge = f"Merge {row.name} into {name}?" * (name in self.counts)
         return Action(partial(query.rename, row.name, name), merge, name)
+
+    def delete(self) -> Action | None:
+        """Delete person: every label of the selected person goes."""
+        row = self.row
+        if not row or row.name is None or self.running:
+            return None
+        count = self.counts.get(row.name, 0)
+        question = (
+            f"Delete {row.name}? That removes {count} label{'s' * (count != 1)},"
+            " those outside these photos too."
+        )
+        return Action(partial(query.delete, row.name), question)
 
     def decide(self, negative: bool) -> Action | None:
         """Confirm or Not this person: the selected faces are, or are not, PERSON."""
@@ -188,9 +279,15 @@ class Session:
         return Action(partial(query.label, row.name, faces, negative))
 
     def forget(self) -> Action | None:
-        if not self.selected or self.running:
+        """Forget: the labels of the selected faces go.
+
+        On a person's row, only those about that person.
+        """
+        row = self.row
+        if not self.selected or not row or self.running:
             return None
-        return Action(partial(query.unlabel, [face.id for face in self.selected]))
+        faces = [face.id for face in self.selected]
+        return Action(partial(query.unlabel, faces, row.name))
 
     def search(self, image: str | None) -> Action | None:
         """Face search for the largest face of an image; without one, its end."""
@@ -218,10 +315,10 @@ class Session:
         if outcome.action.search:
             self.likeness = outcome.value or {}
         if outcome.listing:
-            self.listing, self.names = outcome.listing
+            self.listing, self.counts = outcome.listing
         elif not outcome.action.search:
             return False
-        new, old = rows(self.listing, self.likeness), self.row
+        new, old = rows(self.listing, self.counts, self.likeness), self.row
         if outcome.action.search:
             position = 0
         elif old and old.name is None:
@@ -245,8 +342,8 @@ class Session:
         """The faces to make the next crops of, the most urgent first."""
         order = chain(
             visible,
-            (face.id for row in self.rows[self.position :][:1] for face in row.faces),
-            (row.face.id for row in self.rows),
+            (face.id for face in self.shown),
+            (row.face.id for row in self.rows if row.face),
             (face.id for row in self.rows for face in row.faces),
         )
         missing = (face for face in dict.fromkeys(order) if face not in self.crops)

@@ -16,7 +16,9 @@ from flashback.cli import build_parser
         "label Alice a.nef#0",
         "label --not Alice a.nef#0 b.nef#1",
         "unlabel a.nef#0",
+        "unlabel --name Alice a.nef#0",
         "rename Alice Bob",
+        "delete Alice",
     ],
 )
 def test_accepts(argv: str) -> None:
@@ -24,7 +26,16 @@ def test_accepts(argv: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "argv", ["", "scan", "search dog", "label Alice", "rename Alice", "frobnicate dir"]
+    "argv",
+    [
+        "",
+        "scan",
+        "search dog",
+        "label Alice",
+        "rename Alice",
+        "delete",
+        "frobnicate dir",
+    ],
 )
 def test_rejects(argv: str) -> None:
     with pytest.raises(SystemExit):

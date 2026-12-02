@@ -9,6 +9,15 @@ from conftest import BLACK, BLUE, GREEN, RED, Run, angle, face, halves, jpeg, pu
 from flashback import faces, query, store
 
 LEFT, RIGHT = (0.1, 0.2, 0.3, 0.6), (0.6, 0.2, 0.8, 0.6)
+NOT_ANYONE = {"rejected": ["Alice", "Bob", "Zoe"]}
+
+
+def labels(home: Path) -> list[tuple[str, int]]:
+    """Name and whether it is negative, of every stored label."""
+    rows = sqlite3.connect(home / "state.db").execute(
+        "SELECT name, negative FROM label"
+    )
+    return sorted(rows)
 
 
 def names(document: dict[str, Any]) -> dict[str, list[tuple[str, int, bool]]]:
@@ -51,28 +60,65 @@ def test_people_format(run: Run, shoot: Path) -> None:
                 "path": str(shoot / "a.jpg"),
                 "face": 0,
                 "box": [0, 0, 0.5, 1],
+                "rejected": [],
                 "labelled": True,
+                "similarity": None,
             },
             {
                 "path": str(shoot / "b.jpg"),
                 "face": 1,
                 "box": [0.5, 0, 1, 1],
+                "rejected": [],
                 "labelled": False,
+                "similarity": pytest.approx(1, abs=0.01),
             },
             {
                 "path": str(shoot / "c.jpg"),
                 "face": 0,
                 "box": [0, 0, 0.5, 1],
+                "rejected": [],
                 "labelled": False,
+                "similarity": pytest.approx(1, abs=0.01),
             },
         ],
+        "rejected": [],
     }
     assert document["unnamed"][0][0] == {
         "path": str(shoot / "a.jpg"),
         "face": 1,
         "box": [0.5, 0, 1, 1],
+        "rejected": [],
     }
     assert document["unscanned"] == [str(shoot / "e.jpg")]
+
+
+def test_people_lists_the_rejected_faces(run: Run, shoot: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "Bob", f"{shoot / 'a.jpg'}#1")
+    # red, which Alice would be suggested for, and blue, which nobody is
+    for name in ("Alice", "Zoe"):
+        run("label", "--not", name, f"{shoot / 'b.jpg'}#1", f"{shoot / 'c.jpg'}#1")
+    run("label", "--not", "Bob", f"{shoot / 'c.jpg'}#1")
+    document = run("people", shoot)
+    rejected = {"path": str(shoot / "b.jpg"), "face": 1, "box": [0.5, 0, 1, 1]}
+    blue = {"path": str(shoot / "c.jpg"), "face": 1, "box": [0.5, 0, 1, 1]}
+    assert [(person["name"], person["rejected"]) for person in document["named"]] == [
+        ("Alice", [rejected | {"rejected": ["Alice", "Zoe"]}, blue | NOT_ANYONE]),
+        ("Bob", [blue | NOT_ANYONE]),
+        # all that the set has of Zoe is who she is not
+        ("Zoe", [rejected | {"rejected": ["Alice", "Zoe"]}, blue | NOT_ANYONE]),
+    ]
+    assert document["named"][2]["faces"] == []
+    # each is listed where it resolves as well, with the names it is not
+    assert document["unnamed"] == [
+        [rejected | {"rejected": ["Alice", "Zoe"]}],
+        [blue | NOT_ANYONE],
+    ]
+    assert names(document) == {
+        "Alice": [("a.jpg", 0, True), ("c.jpg", 0, False)],
+        "Bob": [("a.jpg", 1, True), ("b.jpg", 0, False)],
+        "Zoe": [],
+    }
 
 
 def test_unnamed_faces_are_grouped_largest_first(run: Run, shoot: Path) -> None:
@@ -146,16 +192,21 @@ def test_several_people(run: Run, shoot: Path) -> None:
     assert document["unnamed"] == []
 
 
-def test_label_replaces_the_positive_label(run: Run, shoot: Path, home: Path) -> None:
+def test_a_name_replaces_every_label(run: Run, shoot: Path, home: Path) -> None:
     target = f"{shoot / 'a.jpg'}#0"
-    run("label", "Alice", target)
     run("label", "--not", "Carol", target)
+    run("label", "--not", "Alice", target)
+    assert labels(home) == [("Alice", 1), ("Carol", 1)]
+    run("label", "Alice", target)
+    assert labels(home) == [("Alice", 0)]
     run("label", "Bob", target)
     assert names(run("people", shoot)).keys() == {"Bob"}
-    rows = sqlite3.connect(home / "state.db").execute(
-        "SELECT name, negative FROM label"
-    )
-    assert sorted(rows) == [("Bob", 0), ("Carol", 1)]
+    assert labels(home) == [("Bob", 0)]
+    # it is Bob, which says that it is not Carol
+    assert run("label", "--not", "Carol", target, f"{shoot / 'a.jpg'}#1") == {
+        "labelled": 1
+    }
+    assert labels(home) == [("Bob", 0), ("Carol", 1)]
 
 
 # window criterion 6
@@ -164,54 +215,61 @@ def test_negative_label_removes_the_positive_one(
 ) -> None:
     target, other = f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1"
     run("label", "Alice", target, other)
-    run("label", "--not", "Carol", target)
     run("label", "--not", "Alice", target)
     assert names(run("people", shoot)) == {
         "Alice": [("b.jpg", 1, True), ("c.jpg", 0, False)]
     }
     assert [("a.jpg", 0)] in unnamed(run("people", shoot))
-    rows = sqlite3.connect(home / "state.db").execute(
-        "SELECT name, negative FROM label"
-    )
-    assert sorted(rows) == [("Alice", 0), ("Alice", 1), ("Carol", 1)]
-    # a positive label for another name is not contradicted
-    run("label", "Bob", target)
+    # said twice, it is stored once
     run("label", "--not", "Alice", target)
-    assert names(run("people", shoot))["Bob"][0] == ("a.jpg", 0, True)
+    run("label", "--not", "Carol", target)
+    assert labels(home) == [("Alice", 0), ("Alice", 1), ("Carol", 1)]
 
 
 # window criterion 1
-def test_names(run: Run, shoot: Path) -> None:
-    assert query.names() == []
+def test_label_counts(run: Run, shoot: Path) -> None:
+    assert query.label_counts() == {}
     run("label", "Bob", f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1")
     run("label", "alice", f"{shoot / 'a.jpg'}#1")
     run("label", "Zoe", f"{shoot / 'c.jpg'}#1")
     run("label", "--not", "Carol", f"{shoot / 'c.jpg'}#0")
-    # as people sorts them, whether or not the set has their faces
-    assert query.names() == ["Bob", "Zoe", "alice"]
+    counts = {"Bob": 2, "Carol": 1, "Zoe": 1, "alice": 1}
+    assert query.label_counts() == counts
+    # in the order of people, whether or not the set has their faces
     assert [person["name"] for person in run("people", shoot)["named"]] == [
+        *query.label_counts()
+    ]
+    assert [*query.label_counts()] == ["Bob", "Carol", "Zoe", "alice"]
+    assert [person["name"] for person in run("people", shoot / "a.jpg")["named"]] == [
         "Bob",
-        "Zoe",
         "alice",
     ]
-    run("label", "--not", "Zoe", f"{shoot / 'c.jpg'}#1")
-    assert query.names() == ["Bob", "alice"]
 
 
-def test_unlabel_removes_every_label(run: Run, shoot: Path, home: Path) -> None:
+def test_unlabel(run: Run, shoot: Path, home: Path) -> None:
     target, other = f"{shoot / 'a.jpg'}#0", f"{shoot / 'a.jpg'}#1"
-    run("label", "Alice", target)
+    run("label", "--not", "Alice", target)
     run("label", "--not", "Bob", target)
     run("label", "Carol", other)
-    assert run("unlabel", target) == {"removed": 2}
-    assert names(run("people", shoot)) == {
-        "Carol": [("a.jpg", 1, True), ("b.jpg", 0, False)]
-    }
-    assert run("unlabel", target, other) == {"removed": 1}
-    assert (
-        sqlite3.connect(home / "state.db").execute("SELECT * FROM label").fetchall()
-        == []
-    )
+    # those about one name
+    assert run("unlabel", "--name", "Alice", target, other) == {"removed": 1}
+    assert labels(home) == [("Bob", 1), ("Carol", 0)]
+    assert run("unlabel", "--name", "Carol", other) == {"removed": 1}
+    assert names(run("people", shoot)) == {"Bob": []}
+    # or every one
+    run("label", "--not", "Alice", target)
+    assert run("unlabel", target, other) == {"removed": 2}
+    assert labels(home) == []
+
+
+def test_delete(run: Run, shoot: Path, home: Path) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "--not", "Alice", f"{shoot / 'b.jpg'}#1")
+    run("label", "Bob", f"{shoot / 'a.jpg'}#1")
+    assert run("delete", "Alice") == {"deleted": 2}
+    assert labels(home) == [("Bob", 0)]
+    assert names(run("people", shoot)).keys() == {"Bob"}
+    assert run("delete", "Nobody") == {"deleted": 0}
 
 
 def test_rename(run: Run, shoot: Path) -> None:
@@ -243,9 +301,13 @@ def test_similarity_threshold(run: Run, photos: Path) -> None:
     put(photos / "near.jpg", faces=face(angle(63)))
     put(photos / "far.jpg", faces=face(angle(64)))
     run("label", "Alice", f"{photos / 'ref.jpg'}#0")
-    assert names(run("people", photos)) == {
-        "Alice": [("near.jpg", 0, False), ("ref.jpg", 0, True)]
-    }
+    document = run("people", photos)
+    assert names(document) == {"Alice": [("near.jpg", 0, False), ("ref.jpg", 0, True)]}
+    # a suggested face comes with its similarity to the nearest reference
+    assert [face["similarity"] for face in document["named"][0]["faces"]] == [
+        pytest.approx(0.454, abs=0.001),
+        None,
+    ]
 
 
 def test_nearest_reference_decides(run: Run, photos: Path) -> None:
@@ -320,7 +382,7 @@ def test_names_survive_losing_the_cache(run: Run, shoot: Path, home: Path) -> No
     assert lost["named"] == [] and len(lost["unscanned"]) == 4
     # names resolve again only once the labelled photos are rescanned
     run("scan", shoot / "b.jpg", shoot / "c.jpg", shoot / "d.jpg")
-    assert run("people", shoot)["named"] == []
+    assert names(run("people", shoot)) == {"Alice": []}  # only who she is not
     run("scan", shoot)
     assert run("people", shoot) == before
 
