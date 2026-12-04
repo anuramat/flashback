@@ -1,6 +1,9 @@
 {
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
+    # these two are locked to the revisions that /etc/nixos has them at
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
+    # what the ROCm stack is taken from there: its nixpkgs-unstable-slow
+    nixpkgs-rocm.url = "github:nixos/nixpkgs/nixos-unstable";
     flake-parts.url = "github:hercules-ci/flake-parts";
     treefmt-nix.url = "github:numtide/treefmt-nix";
     devshell.url = "github:numtide/devshell";
@@ -67,12 +70,16 @@
       perSystem =
         { pkgs, system, ... }:
         let
-          rocmPkgs = import nixpkgs {
+          rocmPkgs = import nixpkgs rec {
             inherit system;
             config = {
               allowUnfree = true;
               rocmSupport = true;
             };
+            # as in /etc/nixos, so that torch is the derivation that is built there
+            overlays = [
+              (_: _: { inherit (import inputs.nixpkgs-rocm { inherit system config; }) rocmPackages; })
+            ];
           };
           cudaPkgs = import nixpkgs {
             inherit system;
