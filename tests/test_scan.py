@@ -18,6 +18,7 @@ from conftest import (
     detect_faces,
     embed_image,
     halves,
+    imported,
     jpeg,
     jpeg_bytes,
     raw,
@@ -242,7 +243,9 @@ def test_moved_files_keep_their_records(
 
 
 # acceptance criterion 3
-def test_photo_directory_is_left_unchanged(run: Run, photos: Path) -> None:
+def test_photo_directory_is_left_unchanged(
+    run: Run, photos: Path, config: Path
+) -> None:
     paths = shoot(photos)
     (photos / "sub").mkdir()
     raw(photos / "sub" / "r.nef", [jpeg_bytes(texture())])
@@ -258,8 +261,11 @@ def test_photo_directory_is_left_unchanged(run: Run, photos: Path) -> None:
     run("label", "Alice", f"{paths[0]}#0")
     run("label", "--not", "Alice", f"{paths[1]}#0")
     run("people", photos)
+    imported(config, *paths, photos / "sub" / "r.nef")
+    assert run("darktable")["tagged"]
     run("rename", "Alice", "Bob")
     run("unlabel", f"{paths[0]}#0")
+    assert run("darktable")["tagged"] == {}
     assert snapshot(photos) == before
 
 

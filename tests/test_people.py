@@ -284,6 +284,29 @@ def test_rename(run: Run, shoot: Path) -> None:
     assert run("rename", "Nobody", "Somebody") == {"renamed": 0}
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["", " Alice", "Alice ", "Al|ice", "|", "Alice,Bob", "Alice;Bob", "Al\nice", "\t"],
+)
+def test_a_name_must_be_a_tag_in_darktable(
+    run: Run, shoot: Path, home: Path, name: str
+) -> None:
+    target = f"{shoot / 'a.jpg'}#0"
+    run("label", "Alice", target)
+    for argv in (
+        ("label", name, f"{shoot / 'b.jpg'}#0"),
+        ("label", "--not", name, target),
+        ("rename", "Alice", name),
+    ):
+        with pytest.raises(ValueError, match="not a name"):
+            run(*argv)
+    assert labels(home) == [("Alice", 0)]
+    # an old name need not be one: it can be renamed away, removed and deleted
+    assert run("rename", name, "Bob") == {"renamed": 0}
+    assert run("unlabel", "--name", name, target) == {"removed": 0}
+    assert run("delete", name) == {"deleted": 0}
+
+
 def test_label_needs_a_scanned_face(run: Run, shoot: Path) -> None:
     for target in (
         f"{shoot / 'a.jpg'}#2",

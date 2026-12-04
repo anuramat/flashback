@@ -3,7 +3,8 @@
 `flashback` analyses photos once, stores the per-photo model output keyed by
 file content, and answers questions that span photos -- similarity
 clusters, bursts with a best shot, text search, people -- from the stored
-output.
+output. It can also write the names of the people on each photo into
+darktable's library, as tags.
 
 The `flashback` CLI has no UI: it and its JSON output are a consumer's
 only interface. The one exception is `flashback-faces`, a window for
@@ -35,11 +36,18 @@ functions behind the commands directly.
 6. Commands other than `scan` and `search` MUST NOT import PyTorch or
    any model library, and SHOULD answer for one photo in under 200 ms.
 7. The `flashback` package MUST NOT import the window's package or GTK.
+8. `darktable` is the only command that writes outside the store and
+   `$XDG_CACHE_HOME/flashback/`: into darktable's databases, and there
+   only the tags below `flashback|` and their attachments. It MUST NOT
+   write while darktable runs. That darktable later copies those tags
+   into its own sidecars in a photo directory does not break
+   invariant 1.
 
 ## Non-goals
 
 - Any UI, server or long-running mode of the `flashback` CLI.
-- Ratings, tags, captions, albums, or any metadata writing (EXIF, XMP).
+- Ratings, tags, captions, albums, or any metadata writing (EXIF, XMP),
+  other than the names of people as tags in darktable's library.
 - Duplicate detection, bracket and panorama detection, auto-culling.
 - Decoding RAW sensor data.
 - Merging two stores, garbage-collecting records of deleted photos.
@@ -79,13 +87,13 @@ its own in [docs/window.md](docs/window.md).
 1. Scanning a directory twice: the second run computes nothing.
 2. After renaming and moving scanned files, `scan` computes nothing
    and `info` prints the same records under the new paths.
-3. A full scan and every query leave the photo directory byte-for-byte
-   and listing-for-listing unchanged.
+3. A full scan, every query and `darktable` leave the photo directory
+   byte-for-byte and listing-for-listing unchanged.
 4. Interrupting a scan and running it again completes without
    recomputing finished photos.
 5. Bumping one producer id recomputes that output only.
-6. `info`, `clusters`, `bursts`, `people`, `label`, `unlabel`, `rename`
-   and `delete` run with PyTorch made unimportable.
+6. `info`, `clusters`, `bursts`, `people`, `label`, `unlabel`, `rename`,
+   `delete` and `darktable` run with PyTorch made unimportable.
 7. `clusters --cut` at increasing distances yields nested partitions,
    and they equal the partitions obtained by cutting the tree output.
 8. In a burst where one frame is blurred and one is overexposed, the
@@ -97,5 +105,10 @@ its own in [docs/window.md](docs/window.md).
    face is no longer given the name.
 10. After deleting `cache.db` and rescanning, `people` prints the same
     names as before.
-11. `search` ranks a photo matching the query above unrelated photos
+11. After `darktable`, the images of darktable's library carry the tag
+    `flashback|NAME` of every name `people` gives a face of their
+    photo, and no other tag below `flashback|`. Every other row of
+    darktable's databases is unchanged, and running it again changes
+    no row at all.
+12. `search` ranks a photo matching the query above unrelated photos
     (slow test, real model).

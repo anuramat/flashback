@@ -65,7 +65,7 @@ def test_threads_share_the_face_models(
     assert all(np.array_equal(first, other) for other in rest)
 
 
-# acceptance criterion 11
+# acceptance criterion 12
 def test_search_ranks_the_matching_photo_first(run: Run, photos: Path) -> None:
     for name, colour in (("red", RED), ("green", GREEN), ("blue", BLUE)):
         jpeg(photos / f"{name}.jpg", Image.new("RGB", (384, 384), colour))

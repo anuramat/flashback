@@ -7,9 +7,11 @@ the mean colour of that half.
 
 import io
 import json
+import sqlite3
 import struct
 import sys
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +32,29 @@ RED, GREEN, BLUE, GREY, BLACK = (
 COLOURS = {"red": RED, "green": GREEN, "blue": BLUE}
 SIZE = (256, 192)
 LANDMARKS = np.random.default_rng(0).random((106, 2), np.float32)
+# The tables of darktable 5.6.2 that the darktable command uses, as that version
+# creates them; images has many more columns.
+DARKTABLE = {
+    "library.db": """
+        CREATE TABLE film_rolls (id INTEGER PRIMARY KEY, access_timestamp INTEGER,
+            folder VARCHAR(1024) NOT NULL);
+        CREATE TABLE images (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER,
+            film_id INTEGER, filename VARCHAR, version INTEGER,
+            FOREIGN KEY(film_id) REFERENCES film_rolls(id)
+                ON DELETE CASCADE ON UPDATE CASCADE);
+        CREATE TABLE tagged_images (imgid INTEGER, tagid INTEGER, position INTEGER,
+            PRIMARY KEY (imgid, tagid),
+            FOREIGN KEY(imgid) REFERENCES images(id)
+                ON UPDATE CASCADE ON DELETE CASCADE);
+        CREATE INDEX tagged_images_tagid_index ON tagged_images (tagid);
+        CREATE INDEX tagged_images_position_index ON tagged_images (position);
+    """,
+    "data.db": """
+        CREATE TABLE tags (id INTEGER PRIMARY KEY, name VARCHAR, synonyms VARCHAR,
+            flags INTEGER);
+        CREATE UNIQUE INDEX tags_name_idx ON tags (name);
+    """,
+}
 
 
 def unit(vector: Any) -> np.ndarray:
@@ -105,6 +130,41 @@ def cache_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Where crops and previews go, outside the photo directory."""
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     return tmp_path / "cache" / "flashback"
+
+
+@pytest.fixture(autouse=True)
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """darktable's configuration directory, outside the photo directory.
+
+    Its library is empty. Every test has it, so that none finds the real one.
+    """
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    path = tmp_path / "config" / "darktable"
+    path.mkdir(parents=True)
+    for name, schema in DARKTABLE.items():
+        with closing(sqlite3.connect(path / name)) as db:
+            db.executescript(schema)
+    return path
+
+
+def imported(config: Path, *paths: Path) -> list[int]:
+    """Adds photos to darktable's library, a film roll per folder; their image ids."""
+    with closing(sqlite3.connect(config / "library.db")) as db, db:
+        ids = []
+        for path in paths:
+            folder = (str(path.parent),)
+            roll = db.execute("SELECT id FROM film_rolls WHERE folder = ?", folder)
+            (film,) = roll.fetchone() or (
+                db.execute(
+                    "INSERT INTO film_rolls (folder) VALUES (?)", folder
+                ).lastrowid,
+            )
+            image = db.execute(
+                "INSERT INTO images (film_id, filename, version) VALUES (?, ?, 0)",
+                (film, path.name),
+            )
+            ids.append(image.lastrowid)
+        return ids
 
 
 Run = Callable[..., Any]

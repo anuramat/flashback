@@ -9,7 +9,19 @@ from typing import Any
 
 import numpy as np
 import pytest
-from conftest import GREEN, LANDMARKS, RED, Run, angle, face, halves, jpeg, put, texture
+from conftest import (
+    GREEN,
+    LANDMARKS,
+    RED,
+    Run,
+    angle,
+    face,
+    halves,
+    imported,
+    jpeg,
+    put,
+    texture,
+)
 from PIL import Image, ImageFilter
 
 from flashback import store
@@ -411,13 +423,14 @@ def test_queries_never_scan(run: Run, photos: Path, home: Path) -> None:
 
 # acceptance criterion 6
 def test_queries_run_without_model_libraries(
-    run: Run, photos: Path, home: Path
+    run: Run, photos: Path, home: Path, config: Path
 ) -> None:
     paths = [
         jpeg(photos / f"{i}.jpg", halves(RED, GREEN), time=f"2026:05:01 14:03:0{i}")
         for i in range(3)
     ]
     run("scan", photos)
+    imported(config, *paths)
     blocked = ("torch", "transformers", "insightface", "onnxruntime", "exiftool")
     program = (
         "import sys\n"
@@ -435,6 +448,7 @@ def test_queries_run_without_model_libraries(
         ["label", "Alice", f"{paths[0]}#0"],
         ["label", "--not", "Alice", f"{paths[1]}#0"],
         ["people", photos],
+        ["darktable"],
         ["rename", "Alice", "Bob"],
         ["unlabel", "--name", "Bob", f"{paths[1]}#0"],
         ["delete", "Bob"],
@@ -451,6 +465,7 @@ def test_queries_run_without_model_libraries(
     assert len(documents["info " + str(photos)]) == 3
     assert len(documents["bursts " + str(photos)]["bursts"]) == 1
     assert documents["people " + str(photos)]["named"][0]["name"] == "Alice"
+    assert documents["darktable"] == {"tagged": {"Alice": 2}, "unscanned": []}
     assert documents["rename Alice"] == {"renamed": 2}
     assert documents["unlabel --name"] == {"removed": 1}
     assert documents["delete Bob"] == {"deleted": 1}

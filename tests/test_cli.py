@@ -19,6 +19,8 @@ from flashback.cli import build_parser
         "unlabel --name Alice a.nef#0",
         "rename Alice Bob",
         "delete Alice",
+        "darktable",
+        "darktable --configdir dir",
     ],
 )
 def test_accepts(argv: str) -> None:
@@ -34,6 +36,7 @@ def test_accepts(argv: str) -> None:
         "label Alice",
         "rename Alice",
         "delete",
+        "darktable dir",
         "frobnicate dir",
     ],
 )

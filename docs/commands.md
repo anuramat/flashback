@@ -138,6 +138,11 @@ several, never both: that it is Alice says that it is nobody else.
 - `flashback rename OLD NEW` -- renames a person in all labels.
 - `flashback delete NAME` -- removes every label of a person.
 
+A name is also a tag in [darktable](#flashback-darktable---configdir-dir),
+which nests tags at `|` and lists them by `,` and `;`. `label` and
+`rename` fail on a name that is empty, starts or ends with whitespace,
+or contains `|`, `,`, `;` or a control character.
+
 **Resolution**, used by `people` and `info`:
 
 1. The references of a name are the embeddings of all faces carrying a
@@ -177,3 +182,34 @@ distance 0.55:
 
 If `cache.db` is deleted, labels are kept but names resolve again only
 after the labelled photos have been rescanned.
+
+## `flashback darktable [--configdir DIR]`
+
+Tags the photos of darktable's library with the names of the people on
+them. The set is every photo of the library, so there is no `PATH`.
+`--configdir` is darktable's configuration directory, as given to
+darktable's own flag; by default `$XDG_CONFIG_HOME/darktable/`.
+
+An image gets the tag `flashback|NAME` for every name that `people`
+gives a face of its photo, labelled or not. darktable nests tags at
+`|`, so the names are listed under one `flashback` tag.
+
+- Every tag below `flashback|` belongs to the command. Each run removes
+  them all, with their attachments, and writes them again, in one
+  transaction: a name that is on no photo any more is no tag any more,
+  and running it twice changes nothing. Nothing else is changed.
+- The tags are private: darktable leaves them out of the files it
+  exports, unless told to export private tags.
+- Every version of a photo in the library is tagged.
+- A photo whose file is missing, unsupported or unscanned gets no tag.
+- While darktable runs, the command fails and changes nothing:
+  darktable keeps what it has read in memory.
+- The tags are written into darktable's databases, `library.db` and
+  `data.db`, not into its sidecars. darktable copies them into the
+  sidecar of an image when it next writes that sidecar.
+
+```json
+{"tagged": {"Alice": 12, "Bob": 3}, "unscanned": []}
+```
+
+`tagged` is the number of images given the tag of each name.

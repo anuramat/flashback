@@ -67,6 +67,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("delete", "remove every label of a person")
     p.add_argument("name", metavar="NAME")
 
+    p = command("darktable", "tag the photos of darktable's library with their people")
+    p.add_argument("--configdir", metavar="DIR", help="darktable's, as its own flag")
+
     return parser
 
 
@@ -77,6 +80,10 @@ def run(command: str, **arguments: Any) -> Any:
         from flashback.scan import scan
 
         return scan(**arguments)
+    if command == "darktable":
+        from flashback import darktable
+
+        return darktable.sync(**arguments)
     from flashback import query
 
     return getattr(query, command)(**arguments)

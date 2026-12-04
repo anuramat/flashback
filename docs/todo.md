@@ -38,3 +38,10 @@ leaves rating to darktable. Faces are labelled in the
 - `people` and `clusters` take about 0.19 s for one photo, barely inside
   the 200 ms a query SHOULD answer in; `info` and `bursts` take 0.07 s.
 - No test runs a query while a scan is running.
+- `darktable` writes tables that are darktable's own, not a documented
+  interface: `tags` and `tagged_images`, found through `images` and
+  `film_rolls`. The tests have those of darktable 5.6.2, and no test
+  runs darktable itself; a later darktable may change them.
+- `darktable` has not been timed on a whole library. Its transaction
+  takes 0.3 s for 48,000 attachments; reading every photo of the
+  library to fingerprint it is the part that is unknown.

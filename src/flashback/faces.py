@@ -1,5 +1,6 @@
 """Face labels, name resolution and the values derived from landmarks."""
 
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
@@ -80,6 +81,12 @@ def locate(cache: sqlite3.Connection, face: str) -> tuple[str, list[float]]:
     fingerprint = store.fingerprint(path)
     found = store.load(cache, fingerprint)["faces"]
     return fingerprint, found[int(index)]["box"].tolist()
+
+
+def check_name(name: str) -> None:
+    """A name is also a tag in darktable: | nests tags there, and , and ; list them."""
+    if not name or name != name.strip() or re.search(r"[|,;\x00-\x1f\x7f]", name):
+        raise ValueError(f"not a name: {name!r}")
 
 
 def labels(

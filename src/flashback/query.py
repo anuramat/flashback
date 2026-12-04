@@ -10,7 +10,7 @@ from typing import Any
 import numpy as np
 
 from flashback import faces, store
-from flashback.faces import labels, locate, remove_labels
+from flashback.faces import check_name, labels, locate, remove_labels
 from flashback.store import Record
 
 # best-shot rule, to be tuned on real bursts
@@ -219,6 +219,7 @@ def likeness(image: str, paths: list[str]) -> dict[str, float]:
 
 def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]:
     """A face is labelled as one name, or else as not being each of several."""
+    check_name(name)
     cache, state = store.cache(), store.state()
     labelled = 0
     with state:
@@ -248,6 +249,7 @@ def unlabel(faces: list[str], name: str | None = None) -> dict[str, Any]:
 
 
 def rename(old: str, new: str) -> dict[str, Any]:
+    check_name(new)
     state = store.state()
     with state:
         renamed = state.execute("UPDATE label SET name = ? WHERE name = ?", (new, old))
