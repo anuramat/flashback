@@ -1,0 +1,54 @@
+# The panel in darktable
+
+`darktable/flashback.lua` is a Lua script for darktable. It adds a
+module "flashback" to the right panel of the lighttable, and four
+fields to image information. It is a consumer like any other: it runs
+`flashback`, reads the JSON through `jq`, and stores nothing.
+
+## Setup
+
+- darktable MUST have the sort order "script": the Lua call
+  `darktable.gui.libs.filtering.script_order(images)` shows the images
+  in the order of the list. darktable 5.6 has it only with a patch,
+  which is kept outside this repository.
+- `@flashback@` and `@jq@` in the script MUST be replaced by the two
+  commands.
+- The result is darktable's `luarc`, or a part of it: it works when
+  appended to other scripts.
+
+## The module
+
+The set is the images that the lighttable shows, except for "group
+bursts". Every version of a photo in the library is ordered, selected
+and grouped with it. A photo that is unscanned comes last in an order,
+and is neither selected nor grouped.
+
+| Control | What it does |
+|---|---|
+| "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
+| text, "search" | orders the images as `search` ranks them for the text |
+| "distance", "select clusters" | selects the images that `clusters --cut DISTANCE` puts into a cluster with a selected one |
+| "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
+
+- An order is darktable's sort order "script": the arrow next to it
+  reverses the order, choosing another sort order ends it, and it is
+  gone when darktable exits.
+- "group bursts" takes the frames out of the groups they were in.
+  It takes the selection, not everything shown, so that groups made
+  by hand are not undone by one click.
+
+## Image information
+
+"focus", "clipped highlights", "clipped shadows" and "median
+brightness" of the photo under the pointer: the same four numbers,
+clipping as a percentage of the pixels. An unscanned photo has `-`.
+What was read is kept until darktable exits, except for unscanned
+photos, which are asked about again.
+
+## Limits
+
+- Nothing shows that a command is running. `search` loads its model on
+  every call, which takes seconds.
+- The numbers are not shown on the thumbnails: darktable has no way for
+  a script to draw there.
+- A path containing a tab or a newline is not supported.

@@ -15,6 +15,7 @@ functions behind the commands directly.
 - [docs/outputs.md](docs/outputs.md) -- what is computed for a photo
 - [docs/store.md](docs/store.md) -- fingerprints and the two databases
 - [docs/window.md](docs/window.md) -- the face labelling window
+- [docs/panel.md](docs/panel.md) -- the panel in darktable's lighttable
 - [docs/todo.md](docs/todo.md) -- what is not done yet, and open points
 
 ## Invariants

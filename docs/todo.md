@@ -7,13 +7,6 @@ following Facet's set. Each is a new output name with its own producer.
 Adding one MUST NOT require changing existing rows or the best-shot
 rule.
 
-## UI
-
-A separate consumer of the CLI. Planned: a darktable Lua panel that
-shells out to `flashback`, shows results in darktable's own grid, and
-leaves rating to darktable. Faces are labelled in the
-[window](window.md).
-
 ## Open points
 
 - The embedding checkpoint: so400m is the quality choice; a smaller
@@ -30,6 +23,9 @@ leaves rating to darktable. Faces are labelled in the
     `flashback`;
   - the constants: 256 pixels and the factor 1.5 of a crop, 2048
     pixels of a preview, 4 faces per `crops` call.
+- The [panel](panel.md): the distance that "select clusters" starts
+  with, 0.3, is an untested guess, and it has not been used on real
+  photos.
 
 ## Gaps
 
@@ -42,6 +38,9 @@ leaves rating to darktable. Faces are labelled in the
   interface: `tags` and `tagged_images`, found through `images` and
   `film_rolls`. The tests have those of darktable 5.6.2, and no test
   runs darktable itself; a later darktable may change them.
+- The [panel](panel.md) has no automated test: it needs a darktable
+  with the sort order "script". It was checked by hand in such a
+  darktable 5.6.2, with made-up outputs for nine photos.
 - `darktable` has not been timed on a whole library. Its transaction
   takes 0.3 s for 48,000 attachments; reading every photo of the
   library to fingerprint it is the part that is unknown.
