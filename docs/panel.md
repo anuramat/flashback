@@ -12,7 +12,8 @@ fields to image information. It is a consumer like any other: it runs
   in the order of the list. darktable 5.6 has it only with a patch,
   which is kept outside this repository.
 - `@flashback@` and `@jq@` in the script MUST be replaced by the two
-  commands.
+  commands. The flake's package has the script with both replaced, as
+  its attribute `panel`.
 - The result is darktable's `luarc`, or a part of it: it works when
   appended to other scripts.
 

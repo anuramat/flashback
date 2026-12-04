@@ -12,6 +12,48 @@
       nixpkgs,
       ...
     }:
+    let
+      inherit (nixpkgs) lib;
+      inherit (lib.importTOML ./pyproject.toml) project dependency-groups;
+      # dependencies in pyproject.toml are named after their nixpkgs
+      # attributes, except these
+      renamed.pygobject = "pygobject3";
+      dependencies = ps: map (name: ps.${renamed.${name} or name});
+      # GTK 4 and what it is introspected through
+      typelibs =
+        pkgs: with pkgs; [
+          gtk4
+          pango
+          gdk-pixbuf
+          harfbuzz
+          graphene
+          glib
+          gobject-introspection
+        ];
+      # the two commands; its `panel` is darktable/flashback.lua with the
+      # commands that it runs filled in
+      package =
+        pkgs:
+        pkgs.python313Packages.buildPythonApplication (final: {
+          pname = project.name;
+          inherit (project) version;
+          src = ./.;
+          pyproject = true;
+          build-system = [ pkgs.python313Packages.hatchling ];
+          dependencies = dependencies pkgs.python313Packages project.dependencies;
+          nativeBuildInputs = [
+            pkgs.wrapGAppsHook4
+            pkgs.gobject-introspection
+          ];
+          buildInputs = typelibs pkgs;
+          dontWrapGApps = true;
+          preFixup = ''makeWrapperArgs+=("''${gappsWrapperArgs[@]}")'';
+          passthru.panel = pkgs.replaceVars ./darktable/flashback.lua {
+            flashback = lib.getExe' final.finalPackage "flashback";
+            jq = lib.getExe pkgs.jq;
+          };
+        });
+    in
     flake-parts.lib.mkFlake { inherit inputs; } {
       systems = [ "x86_64-linux" ];
       imports = [
@@ -19,10 +61,12 @@
         inputs.devshell.flakeModule
       ];
 
+      # `flashback`, built from the package set that it is applied to
+      flake.overlays.default = final: _: { flashback = package final; };
+
       perSystem =
         { pkgs, system, ... }:
         let
-          inherit (pkgs.lib.importTOML ./pyproject.toml) project dependency-groups;
           rocmPkgs = import nixpkgs {
             inherit system;
             config = {
@@ -38,24 +82,11 @@
               # cudnnSupport = true;
             };
           };
-          # dependencies in pyproject.toml are named after their nixpkgs
-          # attributes, except these
-          renamed.pygobject = "pygobject3";
-          # GTK 4 and what it is introspected through
-          typelibs = with pkgs; [
-            gtk4
-            pango
-            gdk-pixbuf
-            harfbuzz
-            graphene
-            glib
-            gobject-introspection
-          ];
           mkShell = p: {
             env = [
               {
                 name = "GI_TYPELIB_PATH";
-                value = pkgs.lib.makeSearchPathOutput "out" "lib/girepository-1.0" typelibs;
+                value = lib.makeSearchPathOutput "out" "lib/girepository-1.0" (typelibs pkgs);
               }
               {
                 name = "XDG_DATA_DIRS";
@@ -65,7 +96,7 @@
             packages = [
               (p.python313.withPackages (
                 ps:
-                map (name: ps.${renamed.${name} or name}) (project.dependencies ++ dependency-groups.dev)
+                dependencies ps (project.dependencies ++ dependency-groups.dev)
                 ++ [
                   (ps.mkPythonEditablePackage {
                     pname = project.name;
@@ -83,6 +114,8 @@
         {
           devshells.rocm = mkShell rocmPkgs;
           devshells.cuda = mkShell cudaPkgs;
+          packages.rocm = package rocmPkgs;
+          packages.cuda = package cudaPkgs;
 
           treefmt.config = {
             programs = {

@@ -76,6 +76,10 @@ on first use into `$XDG_CACHE_HOME/flashback/`; there is no other
 network access. That directory also holds the crops and previews made
 for the window.
 
+The flake has the distribution as the packages `rocm` and `cuda`, and
+as the overlay `default`, which builds it from the package set that it
+is applied to.
+
 The loading of a model MUST sit behind one function, so that a
 long-running mode can be added later without restructuring.
 
