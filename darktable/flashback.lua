@@ -116,8 +116,18 @@ local function group_bursts()
   dt.gui.libs.collect.filter(dt.gui.libs.collect.filter()) -- reloads: the lighttable shows the groups
 end
 
+-- while it runs, what a button does is one of darktable's background jobs, as an import is
 local function button(label, tooltip, clicked)
-  return dt.new_widget("button") { label = label, tooltip = tooltip, clicked_callback = clicked }
+  return dt.new_widget("button") {
+    label = label,
+    tooltip = tooltip,
+    clicked_callback = function()
+      local job = dt.gui.create_job("flashback: " .. label)
+      local ok, err = pcall(clicked)
+      job.valid = false
+      assert(ok, err)
+    end,
+  }
 end
 
 dt.register_lib("flashback", "flashback", true, false,

@@ -31,6 +31,9 @@ and is neither selected nor grouped.
 | "distance", "select clusters" | selects the images that `clusters --cut DISTANCE` puts into a cluster with a selected one |
 | "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
 
+- While a button's command runs, darktable shows "flashback: " and the
+  button's label among its background jobs, at the bottom of the left
+  panel. There is no percentage: no command of the panel reports one.
 - An order is darktable's sort order "script": the arrow next to it
   reverses the order, choosing another sort order ends it, and it is
   gone when darktable exits.
@@ -48,8 +51,7 @@ photos, which are asked about again.
 
 ## Limits
 
-- Nothing shows that a command is running. `search` loads its model on
-  every call, which takes seconds.
+- `search` loads its model on every call, which takes seconds.
 - The numbers are not shown on the thumbnails: darktable has no way for
   a script to draw there.
 - A path containing a tab or a newline is not supported.
