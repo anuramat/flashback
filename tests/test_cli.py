@@ -8,6 +8,7 @@ from flashback.cli import build_parser
     [
         "scan --device cpu a.nef dir",
         "info a.nef b.jpg",
+        "info --no-faces dir",
         "clusters dir",
         "clusters --cut 0.3 dir",
         "bursts --max-gap 1 --min-similarity 0.9 dir",
@@ -50,3 +51,5 @@ def test_defaults() -> None:
     assert (args.max_gap, args.min_similarity) == (2, 0.85)
     assert build_parser().parse_args(["clusters", "dir"]).cut is None
     assert not build_parser().parse_args(["label", "Alice", "a.nef#0"]).negative
+    assert build_parser().parse_args(["info", "dir"]).with_faces
+    assert not build_parser().parse_args(["info", "--no-faces", "dir"]).with_faces

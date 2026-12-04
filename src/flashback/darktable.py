@@ -46,9 +46,11 @@ def sync(configdir: str | None = None) -> dict[str, Any]:
     tagged = sorted(
         {
             (image, name)
-            for path, fingerprint, outputs in scanned
-            for face in outputs["faces"]
-            if (name := names.resolve(fingerprint, face).name)
+            for (path, _, _), resolved in zip(
+                scanned, names.resolve(scanned), strict=True
+            )
+            for name, *_ in resolved
+            if name
             for image in images[path]
         }
     )

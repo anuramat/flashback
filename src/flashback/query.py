@@ -3,7 +3,7 @@
 import statistics
 from collections import defaultdict
 from datetime import datetime
-from itertools import groupby
+from itertools import chain, groupby
 from operator import itemgetter
 from typing import Any
 
@@ -50,19 +50,19 @@ def similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(a.astype(np.float32) @ b.astype(np.float32))
 
 
-def info(paths: list[str]) -> list[dict[str, Any]]:
-    names = faces.Names()
-    documents = []
-    for path, fingerprint, outputs in store.records(paths)[0]:
-        document = {"path": path, "fingerprint": fingerprint} | {
-            name: output for name, output in outputs.items() if name not in store.ARRAYS
-        }
-        if "faces" in outputs:
-            document["faces"] = [
-                faces.describe(face, *names.resolve(fingerprint, face)[:2])
-                for face in outputs["faces"]
-            ]
-        documents.append(document)
+def info(paths: list[str], with_faces: bool = True) -> list[dict[str, Any]]:
+    records = store.records(paths)[0]
+    documents = [
+        {"path": path, "fingerprint": fingerprint}
+        | {name: output for name, output in outputs.items() if name not in store.ARRAYS}
+        for path, fingerprint, outputs in records
+    ]
+    if with_faces:
+        found, spans = faces.stacked(records)
+        described = faces.describe(found, chain(*faces.Names().resolve(records)))
+        for document, record, span in zip(documents, records, spans, strict=True):
+            if "faces" in record.outputs:
+                document["faces"] = described[span]
     return documents
 
 
@@ -162,9 +162,12 @@ def people(paths: list[str]) -> dict[str, Any]:
     names = faces.Names()
     named, refused = defaultdict(list), defaultdict(list)  # name -> faces
     unnamed, embeddings = [], []
-    for path, fingerprint, outputs in scanned:
-        for index, face in enumerate(outputs["faces"]):
-            name, labelled, similarity, rejected = names.resolve(fingerprint, face)
+    for (path, _, outputs), resolved in zip(
+        scanned, names.resolve(scanned), strict=True
+    ):
+        for index, (face, (name, labelled, similarity, rejected)) in enumerate(
+            zip(outputs["faces"], resolved, strict=True)
+        ):
             box = face["box"].tolist()
             entry = {"path": path, "face": index, "box": box, "rejected": rejected}
             if name:

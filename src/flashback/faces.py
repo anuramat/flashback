@@ -3,12 +3,14 @@
 import re
 import sqlite3
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from itertools import accumulate
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from flashback import store
+from flashback.store import Record
 
 MATCH_IOU = 0.5  # a label belongs to the detected face it overlaps this much
 NAME_SIMILARITY = 0.45  # to be tuned on real data
@@ -24,42 +26,70 @@ EYE_CLOSED, EYE_WIDE_OPEN = 0.1, 0.4
 NEUTRAL_LIFT, BROAD_SMILE_LIFT = 0.02, 0.15
 
 
-def aspect(points: np.ndarray) -> float:
+# The three below take the landmarks of one face, or of any number of faces at
+# once: one face at a time takes many times longer.
+
+
+def aspect(points: np.ndarray) -> np.ndarray:
     """The extent of points across their main axis over the extent along it."""
-    centred = points - points.mean(axis=0)
-    along, across = np.ptp(centred @ np.linalg.svd(centred)[2].T, axis=0)
+    centred = points - points.mean(axis=-2, keepdims=True)
+    turned = centred @ np.linalg.svd(centred)[2].swapaxes(-1, -2)
+    along, across = np.moveaxis(np.ptp(turned, axis=-2), -1, 0)
     return across / along
 
 
-def eyes_open(landmarks: np.ndarray) -> float:
+def eyes_open(landmarks: np.ndarray) -> np.ndarray:
     """10 = wide open, 0 = closed."""
-    height = np.mean([aspect(landmarks[eye]) for eye in EYES])
+    height = np.mean([aspect(landmarks[..., eye, :]) for eye in EYES], axis=0)
     openness = (height - EYE_CLOSED) / (EYE_WIDE_OPEN - EYE_CLOSED)
-    return float(np.clip(openness, 0, 1) * 10)
+    return np.clip(openness, 0, 1) * 10
 
 
-def smile(landmarks: np.ndarray) -> float:
+def smile(landmarks: np.ndarray) -> np.ndarray:
     """5 = neutral, 10 = broad smile, 0 = frown."""
-    centre = landmarks[MOUTH].mean(axis=0)
-    left, right = landmarks[MOUTH_CORNERS]
-    eyes = np.concatenate([landmarks[eye] for eye in EYES]).mean(axis=0)
-    up = (eyes - centre) / np.linalg.norm(eyes - centre)
-    lift = ((left + right) / 2 - centre) @ up / np.linalg.norm(right - left)
+    centre = landmarks[..., MOUTH, :].mean(axis=-2)
+    left, right = np.moveaxis(landmarks[..., MOUTH_CORNERS, :], -2, 0)
+    eyes = np.concatenate([landmarks[..., eye, :] for eye in EYES], axis=-2).mean(
+        axis=-2
+    )
+    up = (eyes - centre) / np.linalg.norm(eyes - centre, axis=-1, keepdims=True)
+    width = np.linalg.norm(right - left, axis=-1)
+    lift = np.vecdot((left + right) / 2 - centre, up) / width
     smiling = (lift - NEUTRAL_LIFT) / (BROAD_SMILE_LIFT - NEUTRAL_LIFT)
-    return float(np.clip(5 + 5 * smiling, 0, 10))
+    return np.clip(5 + 5 * smiling, 0, 10)
 
 
-def describe(face: np.void, name: str | None, labelled: bool) -> dict[str, Any]:
-    """A face as printed by info."""
-    return {
-        "box": face["box"].tolist(),
-        "confidence": float(face["confidence"]),
-        "focus": float(face["focus"]),
-        "eyes_open": eyes_open(face["landmarks"]),
-        "smile": smile(face["landmarks"]),
-        "name": name,
-        "labelled": labelled,
-    }
+def stacked(records: Sequence[Record]) -> tuple[np.ndarray, list[slice]]:
+    """The faces of the records as one array, and where in it those of each are."""
+    found = [record.outputs.get("faces", np.zeros(0, store.FACE)) for record in records]
+    ends = list(accumulate(map(len, found)))
+    return np.concatenate([np.zeros(0, store.FACE), *found]), [
+        slice(end - len(faces), end) for faces, end in zip(found, ends, strict=True)
+    ]
+
+
+def describe(faces: np.ndarray, resolved: Iterable["Resolved"]) -> list[dict[str, Any]]:
+    """Faces as printed by info."""
+    return [
+        {
+            "box": box,
+            "confidence": confidence,
+            "focus": focus,
+            "eyes_open": eyes,
+            "smile": smiling,
+            "name": name,
+            "labelled": labelled,
+        }
+        for box, confidence, focus, eyes, smiling, (name, labelled, *_) in zip(
+            faces["box"].tolist(),
+            faces["confidence"].tolist(),
+            faces["focus"].tolist(),
+            eyes_open(faces["landmarks"]).tolist(),
+            smile(faces["landmarks"]).tolist(),
+            resolved,
+            strict=True,
+        )
+    ]
 
 
 def area(box: Sequence[float]) -> float:
@@ -159,20 +189,39 @@ class Names:
                 names[negative].append(name)
         return names
 
-    def resolve(self, fingerprint: str, face: np.void) -> Resolved:
-        positive, negative = self.labelled(fingerprint, face)
-        rejected = sorted(set(negative))
-        if positive:
-            return Resolved(positive[-1], True, None, rejected)
-        embedding = face["embedding"].astype(np.float32)
-        similarity, name = max(
-            (
-                (float((embeddings @ embedding).max()), name)
-                for name, embeddings in self.references.items()
-                if name not in negative
-            ),
-            default=(0.0, None),
-        )
-        if similarity < NAME_SIMILARITY:
-            return Resolved(None, False, None, rejected)
-        return Resolved(name, False, similarity, rejected)
+    def resolve(self, records: Sequence[Record]) -> list[list[Resolved]]:
+        """What the labels make of the faces of each record.
+
+        All the faces at once: one at a time takes many times longer.
+        """
+        faces, spans = stacked(records)
+        marks = [
+            self.labelled(record.fingerprint, face)
+            for record, span in zip(records, spans, strict=True)
+            for face in faces[span]
+        ]
+        # name x face: the similarity to the nearest reference of the name;
+        # no name comes first, with 0, which is what no reference at all gives
+        names = [None, *sorted(self.references)]
+        embeddings = faces["embedding"].astype(np.float32)
+        nearest = np.zeros((len(names), len(faces)), np.float32)
+        for row, name in enumerate(names[1:], 1):
+            nearest[row] = (embeddings @ self.references[name].T).max(axis=1)
+        for column, (_, negative) in enumerate(marks):
+            for name in self.references.keys() & negative:
+                nearest[names.index(name), column] = -np.inf
+        # of equally similar names the last, as the greatest of (similarity, name)
+        best = len(names) - 1 - nearest[::-1].argmax(axis=0)
+        resolved = []
+        for column, ((positive, negative), row) in enumerate(
+            zip(marks, best.tolist(), strict=True)
+        ):
+            rejected = sorted(set(negative))
+            similarity = float(nearest[row, column])
+            if positive:
+                resolved.append(Resolved(positive[-1], True, None, rejected))
+            elif similarity < NAME_SIMILARITY:
+                resolved.append(Resolved(None, False, None, rejected))
+            else:
+                resolved.append(Resolved(names[row], False, similarity, rejected))
+        return [resolved[span] for span in spans]

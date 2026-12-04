@@ -465,6 +465,15 @@ def test_smile() -> None:
     assert faces.smile(landmarks(lift=-0.3)) == 0
 
 
+def test_display_values_of_many_faces_at_once() -> None:
+    each = [landmarks(0.02), landmarks(0.25, 0.085), landmarks(0.2, -0.11, 0.5)]
+    for value in faces.eyes_open, faces.smile:
+        assert value(np.stack(each)).tolist() == pytest.approx(
+            [float(value(one)) for one in each], abs=1e-6
+        )
+        assert value(np.zeros((0, 106, 2), np.float32)).shape == (0,)
+
+
 @pytest.mark.parametrize("turn", [0.5, -1.2, 3.0])
 def test_display_values_do_not_depend_on_roll(turn: float) -> None:
     upright, turned = landmarks(0.2, 0.08), landmarks(0.2, 0.08, turn)

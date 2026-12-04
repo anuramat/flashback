@@ -93,6 +93,17 @@ def test_info_format(run: Run, photos: Path) -> None:
     assert all(0 <= found["smile"] <= 10 for found in record["faces"])
 
 
+def test_info_without_faces(run: Run, photos: Path) -> None:
+    jpeg(photos / "a.jpg", halves(RED, GREEN))
+    put(photos / "b.jpg", focus=1.0)
+    run("scan", photos / "a.jpg")
+    with_faces = run("info", photos)
+    assert [len(record.get("faces", ())) for record in with_faces] == [2, 0]
+    for record in with_faces:
+        record.pop("faces", None)
+    assert run("info", "--no-faces", photos) == with_faces
+
+
 def test_info_lists_every_photo_in_order(run: Run, photos: Path) -> None:
     put(photos / "b.jpg", focus=1.0)
     put(photos / "a.jpg")

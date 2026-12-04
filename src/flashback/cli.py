@@ -32,6 +32,9 @@ def build_parser() -> argparse.ArgumentParser:
     paths(p)
 
     p = command("info", "print everything stored for each photo")
+    p.add_argument(
+        "--no-faces", dest="with_faces", action="store_false", help="but its faces"
+    )
     paths(p)
 
     p = command("clusters", "cluster the set by image similarity")

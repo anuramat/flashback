@@ -28,10 +28,12 @@ default the GPU if PyTorch finds one.
 - Progress goes to stderr. The JSON summary counts photos computed,
   already current and failed, and lists the failed paths.
 
-## `flashback info PATH...`
+## `flashback info [--no-faces] PATH...`
 
 Everything stored for each photo, plus the derived face values and
 resolved names (see [People](#people)). Missing outputs are omitted.
+With `--no-faces`, `faces` is omitted too: for a consumer that wants
+the numbers of many photos and not their people.
 
 ```json
 [{"path": "a.nef", "fingerprint": "9f2c...",
