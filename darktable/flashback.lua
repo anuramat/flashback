@@ -59,7 +59,7 @@ for i, number in ipairs(numbers) do
     local name = file(img)
     if not stored[name] and name ~= asked then
       asked = name
-      flashback("info", row .. '\\(.path)"', { img }, function(fields) stored[name] = fields end)
+      flashback("info --no-faces", row ..'\\(.path)"', { img }, function(fields) stored[name] = fields end)
     end
     return stored[name] and number[3]:format(stored[name][i] * number[4]) or "-"
   end)
@@ -71,7 +71,7 @@ keys.selected = 1
 local function sort()
   local number = numbers[keys.selected]
   if number then
-    order("info", ("map(select(%s)) | sort_by(%s) | reverse | .[].path"):format(number[2], number[2]))
+    order("info --no-faces", ("map(select(%s)) | sort_by(%s) | reverse | .[].path"):format(number[2], number[2]))
   else
     order("clusters", ".leaves[]")
   end

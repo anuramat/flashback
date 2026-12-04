@@ -11,6 +11,12 @@ fields to image information. It is a consumer like any other: it runs
   `darktable.gui.libs.filtering.script_order(images)` shows the images
   in the order of the list. darktable 5.6 has it only with a patch,
   which is kept outside this repository.
+- darktable SHOULD give a script the n-th image of the collection in
+  constant time. darktable 5.6 runs the whole query of the collection
+  for each image, so every button waits before its command starts:
+  19 s with 4000 images shown, and 55 s once they are in the order of a
+  script. A second patch, also kept outside this repository, makes it
+  0.1 s.
 - `@flashback@` and `@jq@` in the script MUST be replaced by the two
   commands. The flake's package has the script with both replaced, as
   its attribute `panel`.
