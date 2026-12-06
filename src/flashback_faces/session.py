@@ -7,6 +7,8 @@ from itertools import chain, islice
 from multiprocessing.connection import Connection
 from typing import Any, NamedTuple
 
+import numpy as np
+
 from flashback import pictures, query
 
 BATCH = 4  # faces per crops call: few, so that crops show as they are made
@@ -308,11 +310,14 @@ class Session:
         faces = [face.id for face in self.selected]
         return Action(partial(query.unlabel, faces, row.name))
 
-    def search(self, image: str | None) -> Action | None:
-        """Face search for the largest face of an image; without one, its end."""
+    def search(self, image: str | np.ndarray | None) -> Action | None:
+        """Face search for the largest face of an image; without one, its end.
+
+        The image is a file or RGB pixels.
+        """
         if self.running:
             return None
-        call = partial(query.likeness, image, self.paths) if image else dict
+        call = dict if image is None else partial(query.likeness, image, self.paths)
         return Action(call, refresh=False, search=True)
 
     def view(self, face: Face) -> Action:

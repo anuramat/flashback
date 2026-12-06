@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
 from conftest import (
     BLACK,
@@ -699,8 +700,9 @@ def test_likeness(
 ) -> None:
     from flashback import models  # not at the top: PyTorch may be unimportable
 
-    def likeness(image: Path) -> dict[str, float]:
-        found = query.likeness(str(image), [str(shoot)])
+    def likeness(image: Path | np.ndarray) -> dict[str, float]:
+        file = str(image) if isinstance(image, Path) else image
+        found = query.likeness(file, [str(shoot)])
         return {Path(face).name: round(value, 2) for face, value in found.items()}
 
     put(shoot / "e.jpg")  # not scanned: it has no faces to compare
@@ -728,8 +730,15 @@ def test_likeness(
     png = tmp_path / "selfie.png"
     halves(BLACK, BLUE).convert("RGBA").save(png)
     assert [face for face, value in likeness(png).items() if value == 1] == ["c.jpg#1"]
-    with pytest.raises(LookupError, match="no face in "):
-        likeness(shoot / "d.jpg")
+    # and so are pixels, such as the clipboard holds, which are no file at all
+    pixels = np.asarray(halves(BLUE, BLACK))
+    assert [face for face, value in likeness(pixels).items() if value == 1] == [
+        "c.jpg#1"
+    ]
+    assert snapshot(cache_home) == stored
+    for faceless in (shoot / "d.jpg", np.asarray(halves(BLACK, BLACK))):
+        with pytest.raises(LookupError, match="no face in the image"):
+            likeness(faceless)
 
     # of several faces, the largest is the one searched for
     def left_is_small(rgb: Any) -> list[Any]:
@@ -811,6 +820,15 @@ def test_face_search(shoot: Path, tmp_path: Path) -> None:
     assert session.rows == sessions.rows(query.people([str(shoot)]))
     assert [row.name for row in session.rows] == ["Alice", "Carol", None]
 
+    # pixels, as the clipboard holds them, are searched for as a file is, and
+    # a search that is on gives way to the next one
+    do(session, session.search(str(image)))
+    assert session.rows[0].name == "Carol"
+    session.choose(1)
+    do(session, session.search(np.asarray(halves(BLACK, RED))))
+    assert session.rows[0].name == "Alice" and session.position == 0
+    assert session.rows[0].likeness == pytest.approx(1)
+
 
 def test_failing_face_search(shoot: Path, tmp_path: Path) -> None:
     session = opened(shoot)
@@ -818,11 +836,14 @@ def test_failing_face_search(shoot: Path, tmp_path: Path) -> None:
     assert shown(session)[0] == (None, RED_GROUP) and session.rows[0].likeness
     # an image without a face: the error is shown, and the search has ended
     do(session, session.search(str(shoot / "d.jpg")))
-    assert session.status == f"LookupError: no face in {shoot / 'd.jpg'}"
+    assert session.status == "LookupError: no face in the image"
     assert session.likeness == {}
     assert session.rows == sessions.rows(query.people([str(shoot)]))
     do(session, session.search(str(tmp_path / "selfie.jpg")))
     assert session.status == "" and session.likeness
+    do(session, session.search(np.asarray(halves(BLACK, BLACK))))  # pixels
+    assert session.status == "LookupError: no face in the image"
+    assert session.likeness == {}
 
 
 def test_face_search_makes_no_refresh(
@@ -846,7 +867,7 @@ def test_face_search_makes_no_refresh(
     # a search that fails has ended, even if the refresh after it fails too
     do(session, session.search(str(image)))
     do(session, session.search(str(shoot / "d.jpg")))
-    assert session.status == f"LookupError: no face in {shoot / 'd.jpg'}"
+    assert session.status == "LookupError: no face in the image"
     assert session.likeness == {} and shown(session) == before
 
 

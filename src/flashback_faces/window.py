@@ -13,6 +13,7 @@ from typing import Any, cast
 
 import cairo
 import gi
+import numpy as np
 
 gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
@@ -186,7 +187,8 @@ class Window(Gtk.ApplicationWindow):
         keys = Gtk.EventControllerKey()
         keys.connect("key-pressed", self.key)
         self.add_controller(keys)
-        # before the name entry takes Ctrl+A, which it keeps for a text it has
+        # before the name entry takes Ctrl+A, which it keeps for a text it has,
+        # and Ctrl+V, which it keeps for a clipboard without an image
         early = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         early.connect("key-pressed", self.early_key)
         self.add_controller(early)
@@ -390,6 +392,17 @@ class Window(Gtk.ApplicationWindow):
             return
         self.act(self.session.search(file.get_path()))
 
+    def paste(self, clipboard: Gdk.Clipboard, result: Gio.AsyncResult) -> None:
+        """Starts a face search with the image of the clipboard."""
+        texture = cast(Gdk.Texture, clipboard.read_texture_finish(result))
+        downloader = Gdk.TextureDownloader.new(texture)
+        downloader.set_format(Gdk.MemoryFormat.R8G8B8)
+        data, stride = downloader.download_bytes()
+        height, width = texture.get_height(), texture.get_width()
+        rows = np.frombuffer(cast(bytes, data.get_data()), np.uint8)
+        pixels = rows.reshape(height, stride)[:, : width * 3]
+        self.act(self.session.search(pixels.reshape(height, width, 3)))
+
     def view(self, _grid: Gtk.GridView, position: int) -> None:
         self.faces.select_item(position, True)  # it is the one that stands out
         face = self.session.shown[position]
@@ -476,14 +489,18 @@ class Window(Gtk.ApplicationWindow):
     def early_key(
         self, _controller: Any, key: int, _code: int, state: Gdk.ModifierType
     ) -> bool:
-        select_all = (
-            key == Gdk.KEY_a
-            and bool(state & Gdk.ModifierType.CONTROL_MASK)
-            and not (self.entry.get_focus_child() and self.entry.get_text())
-        )
-        if select_all:
+        clipboard = self.get_clipboard()
+        named = self.entry.get_focus_child() and self.entry.get_text()
+        if not state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        if key == Gdk.KEY_a and not named:
             self.faces.select_all()
-        return select_all
+        # a clipboard without an image is the name entry's, which pastes its text
+        elif key == Gdk.KEY_v and clipboard.get_formats().contain_gtype(Gdk.Texture):
+            clipboard.read_texture_async(None, self.paste)
+        else:
+            return False
+        return True
 
     def key(
         self, _controller: Any, key: int, _code: int, state: Gdk.ModifierType

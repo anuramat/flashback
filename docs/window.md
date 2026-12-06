@@ -77,8 +77,9 @@ order in which `people` lists names.
 of the set to the largest face of `image`, as a mapping from face to
 cosine similarity.
 
-- `image` is a photo or a PNG image; it need not be scanned or belong
-  to the set.
+- `image` is the path of a photo or of a PNG image, which need not be
+  scanned or belong to the set, or the pixels of an image as an RGB
+  array of height, width and 3.
 - It runs the face models on the image, as `scan` would, and stores
   nothing: no record, no crop. It is the only function here that
   imports the model libraries.
@@ -165,7 +166,11 @@ empty.
 ### Face search
 
 "Find face..." (button, `Ctrl+F`) asks for an image file and calls
-`likeness(image, paths)`. Until the search ends:
+`likeness(image, paths)`. `Ctrl+V` calls it with the pixels of the
+image on the clipboard, wherever the keyboard focus is, and also when a
+search is on, which the new one replaces. A clipboard that holds no
+image is left to the name entry, which pastes its text. Until the
+search ends:
 
 - The rows, people and groups alike, are in the order of their
   likeness, highest first; rows of equal likeness keep the order of the
@@ -341,12 +346,14 @@ hand.
     leaves the photo directory byte-for-byte and listing-for-listing
     unchanged.
 17. `likeness` gives every face of the set its cosine similarity to the
-    largest face of the image, also for an image that is not scanned,
-    and stores nothing. For an image without a face it raises.
+    largest face of the image, also for an image that is not scanned or
+    is given as pixels, and stores nothing. For an image without a face
+    it raises.
 18. A face search puts the rows, people and groups alike, in the order
     of their likeness, shows it in each row and selects the first row.
     The order holds after an action; ending the search restores the
-    order of `people`.
+    order of `people`. A search for pixels does the same, and replaces
+    a search that is on.
 19. While there is no row, the window says that the faces are loading
     until the refresh is done, then that there are none; nothing after
     a refresh that failed.
@@ -393,6 +400,10 @@ hand.
   loaded.
 - A face search takes the largest face of the image and does not show
   which one that was; an image of several people has to be cropped
-  first. Only JPEG, PNG and NEF images are accepted.
+  first. Only JPEG, PNG and NEF files are accepted, and from the
+  clipboard only an image, not a copied file.
+- On X11, GTK does not hand over a large image of the clipboard, as
+  seen with a PNG of 12 MB, and `Ctrl+V` then does nothing. On Wayland
+  it does.
 - Crops and previews of deleted photos are never removed.
 - Installing the distribution pulls in GTK.

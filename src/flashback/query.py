@@ -202,16 +202,18 @@ def label_counts() -> dict[str, int]:
     return dict(sorted(rows))
 
 
-def likeness(image: str, paths: list[str]) -> dict[str, float]:
+def likeness(image: str | np.ndarray, paths: list[str]) -> dict[str, float]:
     """The cosine similarity of each face of the set to the largest face of an image.
 
-    Runs the face models on the image, which need not be scanned; stores nothing.
+    The image is a file, which need not be scanned, or RGB pixels. Runs the face
+    models on it; stores nothing.
     """
     from flashback import models, pictures
 
-    found = models.detect_faces(np.asarray(pictures.Photo(image).image))
+    pixels = pictures.Photo(image).image if isinstance(image, str) else image
+    found = models.detect_faces(np.asarray(pixels))
     if not found:
-        raise LookupError(f"no face in {image}")
+        raise LookupError("no face in the image")
     sought = max(found, key=lambda face: faces.area(face.bbox)).normed_embedding
     return {
         f"{path}#{index}": similarity(face["embedding"], sought)
