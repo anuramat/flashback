@@ -438,6 +438,15 @@ def test_similar(run: Run, photos: Path, tmp_path: Path, home: Path) -> None:
         abs=1e-3,
     )
     assert document["unscanned"] == [str(new)]
+    # by the nearest reference, the one that is in the set is first
+    nearest = run(
+        "similar", "--nearest", "--to", photos / "0.jpg", "--to", elsewhere, photos
+    )
+    assert stems(nearest) == ["0", "10", "20", "90"]
+    assert [result["similarity"] for result in nearest["results"]] == pytest.approx(
+        np.cos(np.radians([0, 10, 20, 50])), abs=1e-3
+    )
+    assert nearest["unscanned"] == [str(new)]
     alone = run("similar", "--to", photos / "90.jpg", photos)
     assert stems(alone) == ["90", "20", "10", "0"]
     assert alone["results"][0]["similarity"] == pytest.approx(1, abs=1e-3)

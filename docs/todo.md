@@ -31,9 +31,8 @@ than `flashback-faces`.
     `flashback`;
   - the constants: 256 pixels and the factor 1.5 of a crop, 2048
     pixels of a preview, 4 faces per `crops` call.
-- `similar` ranks by the mean similarity to the references, which is
-  an untested guess: the similarity to the nearest reference is the
-  alternative. The [panel](panel.md) has not been used on real photos.
+- `similar` has not been tried on real photos, by the mean or with
+  `--nearest`, and the [panel](panel.md) has not been used on them.
 
 ## Gaps
 

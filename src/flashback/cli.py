@@ -53,6 +53,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("similar", "rank the set by similarity to reference photos")
     p.add_argument(
+        "--nearest", action="store_true", help="to the nearest one, not to all"
+    )
+    p.add_argument(
         "--to",
         action="append",
         required=True,

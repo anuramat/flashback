@@ -2,6 +2,7 @@
 
 import statistics
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime
 from itertools import chain, groupby
 from operator import itemgetter
@@ -144,10 +145,12 @@ def bursts(
     }
 
 
-def ranking(scanned: list[Record], sought: np.ndarray) -> list[dict[str, Any]]:
-    """The photos by the similarity of their embedding to a vector, best first."""
+def ranking(
+    scanned: list[Record], score: Callable[[np.ndarray], float]
+) -> list[dict[str, Any]]:
+    """The photos with the score of their embedding as their similarity, best first."""
     results = [
-        {"path": path, "similarity": similarity(outputs["embedding"], sought)}
+        {"path": path, "similarity": score(outputs["embedding"])}
         for path, _, outputs in scanned
     ]
     return sorted(results, key=lambda result: -result["similarity"])
@@ -158,15 +161,22 @@ def search(query: str, paths: list[str], limit: int | None = None) -> dict[str, 
 
     scanned, unscanned = store.records(paths, "embedding")
     embedded = models.embed_text(query, "cpu")  # one short text: no gain from a GPU
-    return {"results": ranking(scanned, embedded)[:limit], "unscanned": unscanned}
+    results = ranking(scanned, lambda embedding: similarity(embedding, embedded))
+    return {"results": results[:limit], "unscanned": unscanned}
 
 
-def similar(to: list[str], paths: list[str]) -> dict[str, Any]:
+def similar(to: list[str], paths: list[str], nearest: bool = False) -> dict[str, Any]:
     scanned, unscanned = store.records(paths, "embedding")
-    references = store.records(to, "embedding")[0]
-    # the mean similarity to the references is the similarity to their mean
-    mean = np.mean([record.outputs["embedding"] for record in references], axis=0)
-    return {"results": ranking(scanned, mean), "unscanned": unscanned}
+    references = np.array(
+        [record.outputs["embedding"] for record in store.records(to, "embedding")[0]],
+        np.float32,
+    )
+    among = np.max if nearest else np.mean  # of the similarities to the references
+    results = ranking(
+        scanned,
+        lambda embedding: float(among(references @ embedding.astype(np.float32))),
+    )
+    return {"results": results, "unscanned": unscanned}
 
 
 def people(paths: list[str]) -> dict[str, Any]:

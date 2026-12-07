@@ -34,7 +34,7 @@ grouped.
 |---|---|
 | "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
 | text, "search" | orders the images as `search` ranks them for the text |
-| "similar to selection" | orders the images as `similar` ranks them, with the selected images as its references |
+| "similar to all selected", "similar to any selected" | order the images as `similar` ranks them, with the selected images as its references: the first by the mean, the second with `--nearest`, for a selection of several kinds |
 | "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
 
 - While a button's command runs, darktable shows "flashback: " and the
@@ -43,10 +43,10 @@ grouped.
 - An order is darktable's sort order "script": the arrow next to it
   reverses the order, choosing another sort order ends it, and it is
   gone when darktable exits.
-- "similar to selection" orders what is shown when it is pressed. To
-  find the photos like a few marked ones, show only those, select them
-  all, remove the filter, and then press it: darktable keeps an image
-  selected for as long as it stays shown.
+- The two "similar" buttons order what is shown when they are pressed.
+  To find the photos like a few marked ones, show only those, select
+  them all, remove the filter, and then press one: darktable keeps an
+  image selected for as long as it stays shown.
 - "group bursts" takes the frames out of the groups they were in.
   It takes the selection, not everything shown, so that groups made
   by hand are not undone by one click.

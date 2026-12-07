@@ -116,12 +116,15 @@ set by cosine similarity, best first.
 
 The model is loaded on every call.
 
-## `flashback similar --to PATH [--to PATH]... PATH...`
+## `flashback similar [--nearest] --to PATH [--to PATH]... PATH...`
 
 Ranks the set by similarity to the references, best first: the photos
 that `--to` names, as `PATH` names the set. They need not be in the
 set; unscanned ones are left out. The similarity of a photo is the mean
-cosine similarity of its embedding to those of the references.
+cosine similarity of its embedding to those of the references. With
+`--nearest` it is the highest of them: when the references are of
+several kinds, photos of each kind come first, and not the photos
+that are between the kinds.
 
 ```json
 {"results": [{"path": "a.nef", "similarity": 0.83}], "unscanned": []}

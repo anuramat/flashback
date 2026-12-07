@@ -80,11 +80,13 @@ end
 local query = dt.new_widget("entry") { placeholder = "what the photos show" }
 local function search() order("search " .. quote(query.text), ".results[].path") end
 
--- the images most similar to the selected ones first
-local function similar()
-  local to = {}
-  for _, img in ipairs(dt.gui.selection()) do to[#to + 1] = "--to " .. quote(file(img)) end
-  order("similar " .. table.concat(to, " "), ".results[].path")
+-- the images most similar to the selected ones first: to all of them, or with "--nearest " to any
+local function similar(flags)
+  return function()
+    local to = {}
+    for _, img in ipairs(dt.gui.selection()) do to[#to + 1] = "--to " .. quote(file(img)) end
+    order("similar " .. flags .. table.concat(to, " "), ".results[].path")
+  end
 end
 
 -- groups each burst among the selected images, its best shot leading the group
@@ -123,7 +125,9 @@ dt.register_lib("flashback", "flashback", true, false,
     button("sort", "show the images in this order, the highest first", sort),
     query,
     button("search", "show the images in the order of how well they match the text", search),
-    button("similar to selection", "show the images in the order of how similar they are to the selected ones",
-      similar),
+    button("similar to all selected",
+      "show the images in the order of how similar they are to the selected ones on average", similar("")),
+    button("similar to any selected",
+      "show the images in the order of how similar they are to the nearest selected one", similar("--nearest ")),
     button("group bursts", "group each burst among the selected images, its best shot leading", group_bursts),
   })
