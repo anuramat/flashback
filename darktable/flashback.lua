@@ -92,37 +92,63 @@ local like, unlike = {}, {}
 local columns = { column { titled(""), titled("like"), titled("unlike") } }
 for i, colour in ipairs(colours) do
   like[i] = dt.new_widget("check_button") {
-    tooltip = "the examples are the shown images with a ticked colour label; with none, the selected images",
+    tooltip = "the examples are the images with a ticked colour label; with none ticked, the selected images",
   }
-  unlike[i] = dt.new_widget("check_button") { tooltip = "the shown images with a ticked colour label count against" }
+  unlike[i] = dt.new_widget("check_button") { tooltip = "the images with a ticked colour label count against" }
   columns[i + 1] = column { titled(colour), like[i], unlike[i] }
 end
 local labels = dt.new_widget("box")(columns)
 labels.orientation = "horizontal" -- set once it has them, the columns share the width
 
--- the files of the shown images with a colour label that is ticked in the row, each after the flag
-local function examples(flag, row)
-  local files = {}
-  for _, img in ipairs(dt.collection) do
-    for i, colour in ipairs(colours) do
-      if row[i].value and img[colour] then
-        files[#files + 1] = flag .. quote(file(img))
-        break
+-- the colour labels that are ticked in the row
+local function ticked(row)
+  local labels = {}
+  for i, colour in ipairs(colours) do
+    if row[i].value then labels[#labels + 1] = colour end
+  end
+  return labels
+end
+
+-- whether the image has one of the colour labels
+local function has(img, labels)
+  for _, colour in ipairs(labels) do
+    if img[colour] then return true end
+  end
+end
+
+local listed = {} -- film roll id -> its images, kept: darktable takes half a millisecond to give each
+
+-- the images of the film rolls of the shown images: a filter may hide some
+local function rolls()
+  local images, seen = {}, {}
+  for _, shown in ipairs(dt.collection) do
+    local film = shown.film
+    if not seen[film.id] then
+      seen[film.id] = true
+      if not listed[film.id] or #listed[film.id] ~= #film then
+        listed[film.id] = {}
+        for i = 1, #film do listed[film.id][i] = film[i] end
       end
+      table.move(listed[film.id], 1, #film, #images + 1, images)
     end
   end
-  return files
+  return images
 end
 
 -- the images most similar to the examples first: to all of them, or with "--nearest " to any
 local function similar(flags)
   return function()
-    local to = examples("--to ", like)
-    if #to == 0 then
-      for _, img in ipairs(dt.gui.selection()) do to[#to + 1] = "--to " .. quote(file(img)) end
+    local liked, disliked = ticked(like), ticked(unlike)
+    local to, against, references = #liked == 0 and dt.gui.selection() or {}, {}, {}
+    if #liked + #disliked > 0 then
+      for _, img in ipairs(rolls()) do
+        if has(img, liked) then to[#to + 1] = img elseif has(img, disliked) then against[#against + 1] = img end
+      end
     end
-    local against = examples("--unlike ", unlike)
-    order(("similar %s%s %s"):format(flags, table.concat(to, " "), table.concat(against, " ")), ".results[].path")
+    if #to == 0 then return dt.print("flashback: no examples") end
+    for _, img in ipairs(to) do references[#references + 1] = "--to " .. quote(file(img)) end
+    for _, img in ipairs(against) do references[#references + 1] = "--unlike " .. quote(file(img)) end
+    order("similar " .. flags .. table.concat(references, " "), ".results[].path")
   end
 end
 

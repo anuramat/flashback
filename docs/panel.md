@@ -34,7 +34,7 @@ grouped.
 |---|---|
 | "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
 | text, "search" | orders the images as `search` ranks them for the text |
-| "like", "unlike", "similar to all", "similar to any" | order the images as `similar` ranks them. Its `--to` references are the shown images with a colour label that is ticked in "like", or the selected images when there are none; its `--unlike` references are those with a label ticked in "unlike". "similar to all" ranks by the mean, "similar to any" with `--nearest`, for examples of several kinds. |
+| "like", "unlike", "similar to all", "similar to any" | order the images as `similar` ranks them. Its `--to` references are the images with a colour label that is ticked in "like", or the selected images when none is ticked; its `--unlike` references are the images with a label ticked in "unlike". "similar to all" ranks by the mean, "similar to any" with `--nearest`, for examples of several kinds. |
 | "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
 
 - While a button's command runs, darktable shows "flashback: " and the
@@ -43,8 +43,16 @@ grouped.
 - An order is darktable's sort order "script": the arrow next to it
   reverses the order, choosing another sort order ends it, and it is
   gone when darktable exits.
-- The two "similar" buttons order what is shown when they are pressed,
-  and only shown images are examples.
+- The two "similar" buttons order what is shown when they are pressed.
+  The images with a ticked label are looked for in the whole film
+  rolls of the shown images, so a filter may hide them: with the
+  labelled photos hidden, only those still to be told apart are
+  ordered. With no example, a button says so and changes nothing.
+- darktable takes half a millisecond to give a script each image of a
+  film roll, 2.3 s for 4000: a roll is listed at the first press that
+  needs it, and the list is kept until darktable exits or the roll has
+  another number of images. A press then takes 0.2 s longer than one
+  that takes the selection.
 - To split a shoot into kinds, give a few photos of each kind a colour
   label of its own, tick the label of one kind in "like" and those of
   the others in "unlike", and press a button; label more of the first
