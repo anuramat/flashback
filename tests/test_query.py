@@ -455,6 +455,52 @@ def test_similar(run: Run, photos: Path, tmp_path: Path, home: Path) -> None:
     assert stored.connection.execute("SELECT * FROM output").fetchall() == before
 
 
+def test_similar_unlike(run: Run, photos: Path) -> None:
+    for degrees in (0, 30, 90, 330):
+        put(photos / f"{degrees}.jpg", embedding=angle(degrees).astype("<f2"))
+    new = jpeg(photos / "new.jpg")
+
+    def scores(*argv: Any) -> dict[str, float]:
+        results = run("similar", *argv, photos)["results"]
+        similarities = [result["similarity"] for result in results]
+        assert similarities == sorted(similarities, reverse=True)
+        return {Path(result["path"]).stem: result["similarity"] for result in results}
+
+    def cos(degrees: float) -> float:
+        return float(np.cos(np.radians(degrees)))
+
+    like = ("--to", photos / "0.jpg")
+    # 30 and 330 are as similar to the reference; what is unlike is nearer to 30
+    assert scores(*like)["30"] == pytest.approx(scores(*like)["330"], abs=1e-3)
+    assert scores(*like, "--unlike", photos / "90.jpg") == pytest.approx(
+        {
+            "330": cos(30) - cos(120),
+            "0": 1,
+            "30": cos(30) - cos(60),
+            "90": -1,
+        },
+        abs=2e-3,
+    )
+    # two that are unlike, at 90 and 330: their mean similarity counts against
+    unlike = ("--unlike", photos / "90.jpg", "--unlike", photos / "330.jpg")
+    assert scores(*like, *unlike) == pytest.approx(
+        {
+            "330": cos(30) - (cos(120) + 1) / 2,
+            "0": 1 - (0 + cos(30)) / 2,
+            "30": cos(30) - (cos(60) + cos(60)) / 2,
+            "90": 0 - (1 + cos(120)) / 2,
+        },
+        abs=2e-3,
+    )
+    # or the similarity to the nearest of them
+    assert scores("--nearest", *like, *unlike) == pytest.approx(
+        {"30": cos(30) - cos(60), "0": 1 - cos(30), "330": cos(30) - 1, "90": -1},
+        abs=2e-3,
+    )
+    # an unscanned one counts for nothing
+    assert scores(*like, "--unlike", new) == scores(*like)
+
+
 def test_queries_never_scan(run: Run, photos: Path, home: Path) -> None:
     path = jpeg(photos / "a.jpg")
     assert run("clusters", path) == {

@@ -2,7 +2,7 @@
 
 import statistics
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from itertools import chain, groupby
 from operator import itemgetter
@@ -165,18 +165,24 @@ def search(query: str, paths: list[str], limit: int | None = None) -> dict[str, 
     return {"results": results[:limit], "unscanned": unscanned}
 
 
-def similar(to: list[str], paths: list[str], nearest: bool = False) -> dict[str, Any]:
+def similar(
+    to: list[str], paths: list[str], unlike: Sequence[str] = (), nearest: bool = False
+) -> dict[str, Any]:
     scanned, unscanned = store.records(paths, "embedding")
-    references = np.array(
-        [record.outputs["embedding"] for record in store.records(to, "embedding")[0]],
-        np.float32,
-    )
-    among = np.max if nearest else np.mean  # of the similarities to the references
-    results = ranking(
-        scanned,
-        lambda embedding: float(among(references @ embedding.astype(np.float32))),
-    )
-    return {"results": results, "unscanned": unscanned}
+    among = np.max if nearest else np.mean  # of the similarities to references
+
+    def references(args: Sequence[str]) -> np.ndarray:
+        found = store.records(list(args), "embedding")[0]
+        return np.array([record.outputs["embedding"] for record in found], np.float32)
+
+    liked, disliked = references(to), references(unlike)
+
+    def score(embedding: np.ndarray) -> float:
+        embedding = embedding.astype(np.float32)
+        against = among(disliked @ embedding) if len(disliked) else 0
+        return float(among(liked @ embedding) - against)
+
+    return {"results": ranking(scanned, score), "unscanned": unscanned}
 
 
 def people(paths: list[str]) -> dict[str, Any]:

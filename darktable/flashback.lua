@@ -80,12 +80,49 @@ end
 local query = dt.new_widget("entry") { placeholder = "what the photos show" }
 local function search() order("search " .. quote(query.text), ".results[].path") end
 
--- the images most similar to the selected ones first: to all of them, or with "--nearest " to any
+local colours = { "red", "yellow", "green", "blue", "purple" } -- the colour labels, as an image has them
+
+-- a grid of toggles: a column for each colour label, a row of those to be like and one of those to be unlike
+local function column(widgets)
+  widgets.orientation = "vertical"
+  return dt.new_widget("box")(widgets)
+end
+local function titled(title) return dt.new_widget("label") { label = title, halign = "start" } end
+local like, unlike = {}, {}
+local columns = { column { titled(""), titled("like"), titled("unlike") } }
+for i, colour in ipairs(colours) do
+  like[i] = dt.new_widget("check_button") {
+    tooltip = "the examples are the shown images with a ticked colour label; with none, the selected images",
+  }
+  unlike[i] = dt.new_widget("check_button") { tooltip = "the shown images with a ticked colour label count against" }
+  columns[i + 1] = column { titled(colour), like[i], unlike[i] }
+end
+local labels = dt.new_widget("box")(columns)
+labels.orientation = "horizontal" -- set once it has them, the columns share the width
+
+-- the files of the shown images with a colour label that is ticked in the row, each after the flag
+local function examples(flag, row)
+  local files = {}
+  for _, img in ipairs(dt.collection) do
+    for i, colour in ipairs(colours) do
+      if row[i].value and img[colour] then
+        files[#files + 1] = flag .. quote(file(img))
+        break
+      end
+    end
+  end
+  return files
+end
+
+-- the images most similar to the examples first: to all of them, or with "--nearest " to any
 local function similar(flags)
   return function()
-    local to = {}
-    for _, img in ipairs(dt.gui.selection()) do to[#to + 1] = "--to " .. quote(file(img)) end
-    order("similar " .. flags .. table.concat(to, " "), ".results[].path")
+    local to = examples("--to ", like)
+    if #to == 0 then
+      for _, img in ipairs(dt.gui.selection()) do to[#to + 1] = "--to " .. quote(file(img)) end
+    end
+    local against = examples("--unlike ", unlike)
+    order(("similar %s%s %s"):format(flags, table.concat(to, " "), table.concat(against, " ")), ".results[].path")
   end
 end
 
@@ -125,9 +162,10 @@ dt.register_lib("flashback", "flashback", true, false,
     button("sort", "show the images in this order, the highest first", sort),
     query,
     button("search", "show the images in the order of how well they match the text", search),
-    button("similar to all selected",
-      "show the images in the order of how similar they are to the selected ones on average", similar("")),
-    button("similar to any selected",
-      "show the images in the order of how similar they are to the nearest selected one", similar("--nearest ")),
+    labels,
+    button("similar to all", "show the images in the order of how similar they are to the examples on average",
+      similar("")),
+    button("similar to any", "show the images in the order of how similar they are to the nearest example",
+      similar("--nearest ")),
     button("group bursts", "group each burst among the selected images, its best shot leading", group_bursts),
   })

@@ -33,6 +33,12 @@ than `flashback-faces`.
     pixels of a preview, 4 faces per `crops` call.
 - `similar` has not been tried on real photos, by the mean or with
   `--nearest`, and the [panel](panel.md) has not been used on them.
+  That `--unlike` takes off the whole similarity to its references is
+  a guess from made-up embeddings: there it found the most when every
+  other kind had references, and less than no `--unlike` at all when
+  one kind had none. Taking off only what exceeds the similarity to
+  the `--to` references was never worse than no `--unlike`, and
+  seldom much better.
 
 ## Gaps
 

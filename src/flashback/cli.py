@@ -62,6 +62,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="a reference, as PATH; may be repeated",
     )
+    p.add_argument(
+        "--unlike",
+        action="append",
+        default=[],
+        metavar="PATH",
+        help="a reference that counts against, as PATH; may be repeated",
+    )
     paths(p)
 
     p = command("people", "name the faces of the set and group the rest")

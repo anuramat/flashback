@@ -34,7 +34,7 @@ grouped.
 |---|---|
 | "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
 | text, "search" | orders the images as `search` ranks them for the text |
-| "similar to all selected", "similar to any selected" | order the images as `similar` ranks them, with the selected images as its references: the first by the mean, the second with `--nearest`, for a selection of several kinds |
+| "like", "unlike", "similar to all", "similar to any" | order the images as `similar` ranks them. Its `--to` references are the shown images with a colour label that is ticked in "like", or the selected images when there are none; its `--unlike` references are those with a label ticked in "unlike". "similar to all" ranks by the mean, "similar to any" with `--nearest`, for examples of several kinds. |
 | "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
 
 - While a button's command runs, darktable shows "flashback: " and the
@@ -43,10 +43,17 @@ grouped.
 - An order is darktable's sort order "script": the arrow next to it
   reverses the order, choosing another sort order ends it, and it is
   gone when darktable exits.
-- The two "similar" buttons order what is shown when they are pressed.
-  To find the photos like a few marked ones, show only those, select
-  them all, remove the filter, and then press one: darktable keeps an
-  image selected for as long as it stays shown.
+- The two "similar" buttons order what is shown when they are pressed,
+  and only shown images are examples.
+- To split a shoot into kinds, give a few photos of each kind a colour
+  label of its own, tick the label of one kind in "like" and those of
+  the others in "unlike", and press a button; label more of the first
+  photos, and press again. A kind that has no label yet can come
+  first: see `--unlike` of `similar`.
+- With nothing ticked in "like", the photos like the selected ones are
+  found: show only a few marked ones, select them all, remove the
+  filter, and then press a button. darktable keeps an image selected
+  for as long as it stays shown.
 - "group bursts" takes the frames out of the groups they were in.
   It takes the selection, not everything shown, so that groups made
   by hand are not undone by one click.
@@ -65,5 +72,5 @@ photos, which are asked about again.
 - The numbers are not shown on the thumbnails: darktable has no way for
   a script to draw there.
 - A path containing a tab or a newline is not supported.
-- The files of the selected images go on the command line of `similar`,
-  which holds 128 kB: about a thousand of them.
+- The files of the examples go on the command line of `similar`, which
+  holds 128 kB: about a thousand of them.

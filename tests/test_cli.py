@@ -16,6 +16,7 @@ from flashback.cli import build_parser
         "similar --to a.nef dir",
         "similar --to a.nef --to refs -",
         "similar --nearest --to a.nef dir",
+        "similar --to a.nef --unlike b.nef --unlike refs dir",
         "people -",
         "label Alice a.nef#0",
         "label --not Alice a.nef#0 b.nef#1",
@@ -39,6 +40,7 @@ def test_accepts(argv: str) -> None:
         "search dog",
         "similar dir",
         "similar --to a.nef",
+        "similar --unlike a.nef dir",
         "label Alice",
         "rename Alice",
         "delete",
@@ -55,7 +57,8 @@ def test_defaults() -> None:
     args = build_parser().parse_args(["bursts", "dir"])
     assert (args.max_gap, args.min_similarity) == (2, 0.85)
     assert build_parser().parse_args(["clusters", "dir"]).cut is None
-    assert not build_parser().parse_args(["similar", "--to", "a", "dir"]).nearest
+    similar = build_parser().parse_args(["similar", "--to", "a", "dir"])
+    assert (similar.nearest, similar.unlike) == (False, [])
     assert not build_parser().parse_args(["label", "Alice", "a.nef#0"]).negative
     assert build_parser().parse_args(["info", "dir"]).with_faces
     assert not build_parser().parse_args(["info", "--no-faces", "dir"]).with_faces
