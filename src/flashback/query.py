@@ -144,17 +144,29 @@ def bursts(
     }
 
 
+def ranking(scanned: list[Record], sought: np.ndarray) -> list[dict[str, Any]]:
+    """The photos by the similarity of their embedding to a vector, best first."""
+    results = [
+        {"path": path, "similarity": similarity(outputs["embedding"], sought)}
+        for path, _, outputs in scanned
+    ]
+    return sorted(results, key=lambda result: -result["similarity"])
+
+
 def search(query: str, paths: list[str], limit: int | None = None) -> dict[str, Any]:
     from flashback import models
 
     scanned, unscanned = store.records(paths, "embedding")
     embedded = models.embed_text(query, "cpu")  # one short text: no gain from a GPU
-    results = [
-        {"path": path, "similarity": similarity(outputs["embedding"], embedded)}
-        for path, _, outputs in scanned
-    ]
-    results.sort(key=lambda result: -result["similarity"])
-    return {"results": results[:limit], "unscanned": unscanned}
+    return {"results": ranking(scanned, embedded)[:limit], "unscanned": unscanned}
+
+
+def similar(to: list[str], paths: list[str]) -> dict[str, Any]:
+    scanned, unscanned = store.records(paths, "embedding")
+    references = store.records(to, "embedding")[0]
+    # the mean similarity to the references is the similarity to their mean
+    mean = np.mean([record.outputs["embedding"] for record in references], axis=0)
+    return {"results": ranking(scanned, mean), "unscanned": unscanned}
 
 
 def people(paths: list[str]) -> dict[str, Any]:

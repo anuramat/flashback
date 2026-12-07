@@ -412,6 +412,40 @@ def test_search(run: Run, photos: Path) -> None:
     assert [Path(r["path"]).stem for r in limited["results"]] == ["r", "rg"]
 
 
+def test_similar(run: Run, photos: Path, tmp_path: Path, home: Path) -> None:
+    for degrees in (0, 10, 20, 90):
+        put(photos / f"{degrees}.jpg", embedding=angle(degrees).astype("<f2"))
+    new = jpeg(photos / "new.jpg")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    put(elsewhere / "40.jpg", embedding=angle(40).astype("<f2"))
+    jpeg(elsewhere / "unscanned.jpg")
+    stored = sqlite3.connect(home / "cache.db").execute("SELECT * FROM output")
+    before = stored.fetchall()
+
+    def stems(document: dict[str, Any]) -> list[str]:
+        return [Path(result["path"]).stem for result in document["results"]]
+
+    # the references are at 0 and 40 degrees, so their mean points at 20: the
+    # nearest to the mean is first, not the reference that is in the set
+    document = run("similar", "--to", photos / "0.jpg", "--to", elsewhere, photos)
+    assert stems(document) == ["20", "10", "0", "90"]
+    assert [result["similarity"] for result in document["results"]] == pytest.approx(
+        [
+            (np.cos(np.radians(degrees)) + np.cos(np.radians(degrees - 40))) / 2
+            for degrees in (20, 10, 0, 90)
+        ],
+        abs=1e-3,
+    )
+    assert document["unscanned"] == [str(new)]
+    alone = run("similar", "--to", photos / "90.jpg", photos)
+    assert stems(alone) == ["90", "20", "10", "0"]
+    assert alone["results"][0]["similarity"] == pytest.approx(1, abs=1e-3)
+    # the set is only what PATH names, and nothing was scanned
+    assert stems(run("similar", "--to", photos, elsewhere)) == ["40"]
+    assert stored.connection.execute("SELECT * FROM output").fetchall() == before
+
+
 def test_queries_never_scan(run: Run, photos: Path, home: Path) -> None:
     path = jpeg(photos / "a.jpg")
     assert run("clusters", path) == {
@@ -456,6 +490,7 @@ def test_queries_run_without_model_libraries(
         ["clusters", photos],
         ["clusters", "--cut", 0.5, photos],
         ["bursts", photos],
+        ["similar", "--to", paths[0], photos],
         ["label", "Alice", f"{paths[0]}#0"],
         ["label", "--not", "Alice", f"{paths[1]}#0"],
         ["people", photos],
@@ -475,6 +510,7 @@ def test_queries_run_without_model_libraries(
         documents[" ".join(map(str, argv[:2]))] = json.loads(result.stdout)
     assert len(documents["info " + str(photos)]) == 3
     assert len(documents["bursts " + str(photos)]["bursts"]) == 1
+    assert len(documents["similar --to"]["results"]) == 3
     assert documents["people " + str(photos)]["named"][0]["name"] == "Alice"
     assert documents["darktable"] == {"tagged": {"Alice": 2}, "unscanned": []}
     assert documents["rename Alice"] == {"renamed": 2}

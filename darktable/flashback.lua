@@ -1,4 +1,4 @@
--- flashback in darktable's lighttable: a panel that orders, selects and groups the shown images
+-- flashback in darktable's lighttable: a panel that orders and groups the shown images
 -- by what `flashback` has stored for their photos, and image information fields with a photo's
 -- focus and exposure; see docs/panel.md
 --
@@ -80,26 +80,11 @@ end
 local query = dt.new_widget("entry") { placeholder = "what the photos show" }
 local function search() order("search " .. quote(query.text), ".results[].path") end
 
-local distance = dt.new_widget("slider") {
-  label = "distance", hard_min = 0, hard_max = 1, digits = 2, value = 0.3,
-}
-
--- selects the images that are in a cluster with a selected one
-local function select_clusters()
-  local cluster, members, selection = {}, {}, {} -- image id -> cluster, cluster -> images
-  local cut = ("%.2f"):format(distance.value):gsub(",", ".") -- whatever the locale
-  flashback("clusters --cut " .. cut, '.clusters | to_entries[] | "\\(.key)\\t\\(.value[])"', dt.collection,
-    function(fields, images)
-      members[fields[1]] = members[fields[1]] or {}
-      for _, img in ipairs(images) do
-        cluster[img.id] = fields[1]
-        table.insert(members[fields[1]], img)
-      end
-    end)
-  for _, img in ipairs(dt.gui.selection()) do
-    for _, other in ipairs(members[cluster[img.id]] or {}) do selection[#selection + 1] = other end
-  end
-  dt.gui.selection(selection)
+-- the images most similar to the selected ones first
+local function similar()
+  local to = {}
+  for _, img in ipairs(dt.gui.selection()) do to[#to + 1] = "--to " .. quote(file(img)) end
+  order("similar " .. table.concat(to, " "), ".results[].path")
 end
 
 -- groups each burst among the selected images, its best shot leading the group
@@ -138,8 +123,7 @@ dt.register_lib("flashback", "flashback", true, false,
     button("sort", "show the images in this order, the highest first", sort),
     query,
     button("search", "show the images in the order of how well they match the text", search),
-    distance,
-    button("select clusters", "select the images that are in a cluster with a selected one, cut at this distance",
-      select_clusters),
+    button("similar to selection", "show the images in the order of how similar they are to the selected ones",
+      similar),
     button("group bursts", "group each burst among the selected images, its best shot leading", group_bursts),
   })

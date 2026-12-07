@@ -2,9 +2,9 @@
 
 `flashback` analyses photos once, stores the per-photo model output keyed by
 file content, and answers questions that span photos -- similarity
-clusters, bursts with a best shot, text search, people -- from the stored
-output. It can also write the names of the people on each photo into
-darktable's library, as tags.
+clusters, bursts with a best shot, text search, photos like given ones,
+people -- from the stored output. It can also write the names of the
+people on each photo into darktable's library, as tags.
 
 The `flashback` CLI has no UI: it and its JSON output are a consumer's
 only interface. The one exception is `flashback-faces`, a window for
@@ -97,8 +97,8 @@ its own in [docs/window.md](docs/window.md).
 4. Interrupting a scan and running it again completes without
    recomputing finished photos.
 5. Bumping one producer id recomputes that output only.
-6. `info`, `clusters`, `bursts`, `people`, `label`, `unlabel`, `rename`,
-   `delete` and `darktable` run with PyTorch made unimportable.
+6. `info`, `clusters`, `bursts`, `similar`, `people`, `label`, `unlabel`,
+   `rename`, `delete` and `darktable` run with PyTorch made unimportable.
 7. `clusters --cut` at increasing distances yields nested partitions,
    and they equal the partitions obtained by cutting the tree output.
 8. In a burst where one frame is blurred and one is overexposed, the

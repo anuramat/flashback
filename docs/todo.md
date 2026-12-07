@@ -7,6 +7,14 @@ following Facet's set. Each is a new output name with its own producer.
 Adding one MUST NOT require changing existing rows or the best-shot
 rule.
 
+## A view of clusters
+
+A second view of the [window](window.md): the clusters of the set, shown
+without anything being asked for, and a slider for how specific the
+groups are, which is the distance that the tree of `clusters` is cut
+at. The window is then about more than faces, and needs another name
+than `flashback-faces`.
+
 ## Open points
 
 - The embedding checkpoint: so400m is the quality choice; a smaller
@@ -23,9 +31,9 @@ rule.
     `flashback`;
   - the constants: 256 pixels and the factor 1.5 of a crop, 2048
     pixels of a preview, 4 faces per `crops` call.
-- The [panel](panel.md): the distance that "select clusters" starts
-  with, 0.3, is an untested guess, and it has not been used on real
-  photos.
+- `similar` ranks by the mean similarity to the references, which is
+  an untested guess: the similarity to the nearest reference is the
+  alternative. The [panel](panel.md) has not been used on real photos.
 
 ## Gaps
 

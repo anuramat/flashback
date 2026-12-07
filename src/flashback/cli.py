@@ -51,6 +51,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("query", metavar="QUERY")
     paths(p)
 
+    p = command("similar", "rank the set by similarity to reference photos")
+    p.add_argument(
+        "--to",
+        action="append",
+        required=True,
+        metavar="PATH",
+        help="a reference, as PATH; may be repeated",
+    )
+    paths(p)
+
     p = command("people", "name the faces of the set and group the rest")
     paths(p)
 

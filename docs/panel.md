@@ -26,15 +26,15 @@ fields to image information. It is a consumer like any other: it runs
 ## The module
 
 The set is the images that the lighttable shows, except for "group
-bursts". Every version of a photo in the library is ordered, selected
-and grouped with it. A photo that is unscanned comes last in an order,
-and is neither selected nor grouped.
+bursts". Every version of a photo in the library is ordered and grouped
+with it. A photo that is unscanned comes last in an order, and is not
+grouped.
 
 | Control | What it does |
 |---|---|
 | "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
 | text, "search" | orders the images as `search` ranks them for the text |
-| "distance", "select clusters" | selects the images that `clusters --cut DISTANCE` puts into a cluster with a selected one |
+| "similar to selection" | orders the images as `similar` ranks them, with the selected images as its references |
 | "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
 
 - While a button's command runs, darktable shows "flashback: " and the
@@ -43,6 +43,10 @@ and is neither selected nor grouped.
 - An order is darktable's sort order "script": the arrow next to it
   reverses the order, choosing another sort order ends it, and it is
   gone when darktable exits.
+- "similar to selection" orders what is shown when it is pressed. To
+  find the photos like a few marked ones, show only those, select them
+  all, remove the filter, and then press it: darktable keeps an image
+  selected for as long as it stays shown.
 - "group bursts" takes the frames out of the groups they were in.
   It takes the selection, not everything shown, so that groups made
   by hand are not undone by one click.
@@ -61,3 +65,5 @@ photos, which are asked about again.
 - The numbers are not shown on the thumbnails: darktable has no way for
   a script to draw there.
 - A path containing a tab or a newline is not supported.
+- The files of the selected images go on the command line of `similar`,
+  which holds 128 kB: about a thousand of them.
