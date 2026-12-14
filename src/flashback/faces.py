@@ -15,18 +15,25 @@ from flashback.store import Record
 MATCH_IOU = 0.5  # a label belongs to the detected face it overlaps this much
 NAME_SIMILARITY = 0.45  # to be tuned on real data
 
-# The 106 landmarks: the contours of the two eyes and of the mouth, and the
-# mouth corners.
+# The 106 landmarks: the contours of the two eyes and of the mouth, the
+# mouth corners, the contours of the two cheeks and the tip of the nose.
 EYES = slice(33, 43), slice(87, 97)
 MOUTH = slice(52, 72)
 MOUTH_CORNERS = [52, 61]
+CHEEKS = slice(10, 17), slice(26, 33)
+NOSE_TIP = 86
 # Display scales, guessed from a handful of faces. Eye height over width:
 EYE_CLOSED, EYE_WIDE_OPEN = 0.1, 0.4
 # Lift of the mouth corners above the centre of the mouth, in mouth widths:
 NEUTRAL_LIFT, BROAD_SMILE_LIFT = 0.02, 0.15
+# What keeps a face from being the subject of a photo, to be tuned on real
+# bursts. Its centre is this close to a side of the frame, in frame sizes:
+MARGIN = 0.1
+# or it is turned this far, which is at about 60 degrees:
+TURNED = 1
 
 
-# The three below take the landmarks of one face, or of any number of faces at
+# The four below take the landmarks of one face, or of any number of faces at
 # once: one face at a time takes many times longer.
 
 
@@ -57,6 +64,14 @@ def smile(landmarks: np.ndarray) -> np.ndarray:
     lift = np.vecdot((left + right) / 2 - centre, up) / width
     smiling = (lift - NEUTRAL_LIFT) / (BROAD_SMILE_LIFT - NEUTRAL_LIFT)
     return np.clip(5 + 5 * smiling, 0, 10)
+
+
+def turn(landmarks: np.ndarray) -> np.ndarray:
+    """0 = facing the camera, 1 = the nose tip is over the contour of a cheek."""
+    one, other = (landmarks[..., cheek, :].mean(axis=-2) for cheek in CHEEKS)
+    across = other - one
+    tip = np.vecdot(landmarks[..., NOSE_TIP, :] - one, across)
+    return abs(2 * tip / np.vecdot(across, across) - 1)
 
 
 def stacked(records: Sequence[Record]) -> tuple[np.ndarray, list[slice]]:
@@ -96,8 +111,11 @@ def area(box: Sequence[float]) -> float:
     return max(box[2] - box[0], 0) * max(box[3] - box[1], 0)
 
 
-def largest(faces: np.ndarray) -> np.void:
-    return max(faces, key=lambda face: area(face["box"]))
+def subjects(faces: np.ndarray) -> np.ndarray:
+    """The faces that their photo may be of: off its sides and not turned away."""
+    centre = (faces["box"][:, :2] + faces["box"][:, 2:]) / 2
+    inside = (abs(centre - 0.5) < 0.5 - MARGIN).all(axis=1)
+    return faces[inside & (turn(faces["landmarks"]) < TURNED)]
 
 
 def iou(a: Sequence[float], b: Sequence[float]) -> float:

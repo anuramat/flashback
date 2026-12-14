@@ -87,14 +87,22 @@ without a capture time are never in a burst.
 
 Each burst is ranked by focus and exposure only:
 
-1. The focus value of a frame is the `focus` of its largest face if
-   every frame of the burst has at least one face, otherwise the
-   frame's `focus`.
-2. A frame is an exposure outlier if its `clip_high + clip_low`
+1. A face can be the subject of its frame unless its centre is within
+   a tenth of the frame's width or height of a side of the frame, or it
+   is turned away: so far to a side that its nose tip is over the
+   contour of a cheek, going by its landmarks.
+2. The focus value of a frame is the highest `focus` of such a face if
+   every frame of the burst has one, otherwise the frame's `focus`.
+3. A frame is an exposure outlier if its `clip_high + clip_low`
    exceeds the burst's lowest by more than 0.02, or its `median`
    differs from the burst's median `median` by more than 0.15.
-3. Frames are ranked by focus value, highest first, with all outliers
+4. Frames are ranked by focus value, highest first, with all outliers
    after all other frames. Rank 1 is the best shot.
+
+Of labelled faces, none that was turned by up to 30 degrees counted as
+turned away, 8% of those turned by 45 degrees, half of those turned by
+60, and nearly all in profile. The size of a face plays no part, and
+neither does whether something covers it.
 
 ```json
 {"bursts": [{"best": "b.nef",

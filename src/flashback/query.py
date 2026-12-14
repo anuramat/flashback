@@ -97,9 +97,9 @@ def same_burst(a: Record, b: Record, max_gap: float, min_similarity: float) -> b
 
 def ranked(burst: list[Record]) -> dict[str, Any]:
     """A burst with its frames ranked by focus and exposure only."""
-    detected = [record.outputs["faces"] for record in burst]
-    if all(len(found) for found in detected):
-        focus = [float(faces.largest(found)["focus"]) for found in detected]
+    subjects = [faces.subjects(record.outputs["faces"]) for record in burst]
+    if all(len(found) for found in subjects):
+        focus = [float(found["focus"].max()) for found in subjects]
     else:
         focus = [record.outputs["focus"] for record in burst]
     exposure = [record.outputs["exposure"] for record in burst]

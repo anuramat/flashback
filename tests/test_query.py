@@ -24,7 +24,7 @@ from conftest import (
 )
 from PIL import Image, ImageFilter
 
-from flashback import store
+from flashback import faces, store
 
 EXPOSURE = {"clip_high": 0.0, "clip_low": 0.0, "median": 0.4}
 NO_FACES = np.zeros(0, store.FACE)
@@ -300,18 +300,30 @@ def test_exposure_outliers_rank_last(run: Run, photos: Path) -> None:
     }
 
 
-def test_face_focus_is_used_when_every_frame_has_a_face(run: Run, photos: Path) -> None:
-    small = face([1], box=(0.1, 0.1, 0.2, 0.2), focus=900)
-    large = (0.3, 0.3, 0.7, 0.9)
-    found = np.concatenate([small, face([1], box=large, focus=10)])
-    frame(photos / "a.jpg", "2026-05-01T14:03:00.000", focus=50, faces=found)
-    found = np.concatenate([face([1], box=large, focus=30), small])
-    frame(photos / "b.jpg", "2026-05-01T14:03:01.000", focus=20, faces=found)
-    (burst,) = run("bursts", photos)["bursts"]
-    # the largest face decides, not the sharpest one and not the frame
-    assert [(f["focus"], f["rank"]) for f in burst["frames"]] == [(10, 2), (30, 1)]
+def test_sharpest_subject_is_used_when_every_frame_has_one(
+    run: Run, photos: Path
+) -> None:
+    boxes = {"small": (0.2, 0.2, 0.3, 0.3), "large": (0.3, 0.3, 0.7, 0.9)}
+    aside = LANDMARKS.copy()
+    aside[faces.NOSE_TIP] = (1.1, 0.5)  # over the contour of a cheek
+    # sharper than any subject: a face turned away, and one at a side of the frame
+    others = [
+        face([1], focus=900, landmarks=aside),
+        face([1], box=(0, 0.4, 0.19, 0.6), focus=800),
+    ]
 
-    frame(photos / "c.jpg", "2026-05-01T14:03:02.000", focus=40)
+    def shot(name: str, second: int, focus: float, **subjects: float) -> None:
+        found = [face([1], boxes[size], sharp) for size, sharp in subjects.items()]
+        time = f"2026-05-01T14:03:0{second}.000"
+        frame(photos / name, time, focus=focus, faces=np.concatenate(found + others))
+
+    shot("a.jpg", 0, 50, small=10, large=30)
+    shot("b.jpg", 1, 20, small=40, large=20)
+    (burst,) = run("bursts", photos)["bursts"]
+    # the sharpest subject decides: not the largest or the sharpest face, nor the frame
+    assert [(f["focus"], f["rank"]) for f in burst["frames"]] == [(30, 2), (40, 1)]
+
+    shot("c.jpg", 2, 40)
     (burst,) = run("bursts", photos)["bursts"]
     assert [(f["focus"], f["rank"]) for f in burst["frames"]] == [
         (50, 1),
@@ -372,7 +384,8 @@ def test_display_values_and_other_outputs_do_not_change_the_ranking(
     ]
 
     closed = LANDMARKS.copy()
-    closed[:, 1] = closed[:, 1] * 0.01  # flat eyes and mouth
+    for part in (*faces.EYES, faces.MOUTH):
+        closed[part, 1] *= 0.01  # flat eyes and mouth
     shoot(closed)
     db = sqlite3.connect(home / "cache.db")
     for i, score in enumerate((9.0, 1.0, 5.0)):

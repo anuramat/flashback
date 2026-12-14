@@ -23,9 +23,26 @@ than `flashback-faces`.
   - the burst defaults, `--max-gap` 2 and `--min-similarity` 0.85;
   - the exposure-outlier thresholds of the best-shot rule, 0.02 and
     0.15;
+  - what keeps a face from being the subject of a frame in that rule:
+    a centre within 0.1 of a side of the frame, and the turn at which
+    the nose tip is over a cheek's contour;
   - the similarity a face needs to take a name, 0.45, and the distance
     at which unnamed faces are grouped, 0.55.
 
+- The best-shot rule on real bursts:
+  - the sharpest subject need not be the same person in every frame,
+    and a small face may have a higher `focus` than a large one that
+    is as sharp: `focus` is not scaled by the size of the face;
+  - a covered face still counts as a subject. The detector's
+    confidence does not tell: on portraits with half the face pasted
+    over, its median fell from 0.86 to 0.78-0.80 only. Motion blur as
+    long as a fifth of the face left it at 0.82;
+  - the turn of a face was checked on 4627 faces with a labelled
+    pan in steps of 15 degrees, one face per picture. It tells faces
+    turned by up to 30 degrees from those turned by 75 or more as well
+    as the head pose of InsightFace's 3D landmark model does (AUC
+    0.9995 for both), which would cost 135 ms of CPU time per face and
+    a rescan.
 - The face labelling window:
   - opening the whole library at once needs faster grouping in
     `flashback`;

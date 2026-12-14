@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from flashback import cli, store
+from flashback import cli, faces, store
 
 RED, GREEN, BLUE, GREY, BLACK = (
     (255, 0, 0),
@@ -32,6 +32,9 @@ RED, GREEN, BLUE, GREY, BLACK = (
 COLOURS = {"red": RED, "green": GREEN, "blue": BLUE}
 SIZE = (256, 192)
 LANDMARKS = np.random.default_rng(0).random((106, 2), np.float32)
+# facing the camera: the nose tip is midway between the cheeks
+LANDMARKS[faces.CHEEKS[0]], LANDMARKS[faces.CHEEKS[1]] = (0, 0.5), (1, 0.5)
+LANDMARKS[faces.NOSE_TIP] = 0.5
 # The tables of darktable 5.6.2 that the darktable command uses, as that version
 # creates them; images has many more columns.
 DARKTABLE = {

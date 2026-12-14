@@ -430,9 +430,12 @@ def test_iou() -> None:
 
 
 def landmarks(
-    eye_height: float = 0.3, lift: float = 0.02, turn: float = 0
+    eye_height: float = 0.3, lift: float = 0.02, roll: float = 0, nose: float = 0
 ) -> np.ndarray:
-    """A schematic face, turned: eyes of width 1 above a mouth of width 2."""
+    """A schematic face, rolled: eyes of width 1 above a mouth of width 2.
+
+    The nose tip is midway between the cheeks at 0, over a cheek at -1 and 1.
+    """
     # eight points on the lids and, as in the real layout, two on the pupil
     around = np.linspace(0, 2 * np.pi, 8, endpoint=False)
     lids = np.stack([np.cos(around) / 2, np.sin(around) * eye_height / 2], axis=1)
@@ -444,7 +447,10 @@ def landmarks(
     lips = np.stack([np.linspace(-0.8, 0.8, 18), np.tile([2.9, 3.1], 9)], axis=1)
     corner_y = 3 - 2 * lift / 0.9  # the centre of the mouth moves by a tenth of it
     points[faces.MOUTH] = [(-1, corner_y), *lips[:8], (1, corner_y), *lips[8:]]
-    rotation = np.array([[np.cos(turn), -np.sin(turn)], [np.sin(turn), np.cos(turn)]])
+    for cheek, x in zip(faces.CHEEKS, (-1.6, 1.6), strict=True):
+        points[cheek] = np.stack([np.full(7, x), np.linspace(0.5, 2.5, 7)], axis=1)
+    points[faces.NOSE_TIP] = 1.6 * nose, 1.5
+    rotation = np.array([[np.cos(roll), -np.sin(roll)], [np.sin(roll), np.cos(roll)]])
     return (points @ rotation.T * 80 + 500).astype(np.float32)
 
 
@@ -465,18 +471,57 @@ def test_smile() -> None:
     assert faces.smile(landmarks(lift=-0.3)) == 0
 
 
-def test_display_values_of_many_faces_at_once() -> None:
-    each = [landmarks(0.02), landmarks(0.25, 0.085), landmarks(0.2, -0.11, 0.5)]
-    for value in faces.eyes_open, faces.smile:
+def test_turn() -> None:
+    assert faces.turn(landmarks()) == pytest.approx(0, abs=1e-6)
+    assert faces.turn(landmarks(nose=0.5)) == pytest.approx(0.5)
+    assert faces.turn(landmarks(nose=-0.5)) == pytest.approx(0.5)
+    assert faces.turn(landmarks(nose=1)) == pytest.approx(1)
+    assert faces.turn(landmarks(nose=-1.3)) == pytest.approx(1.3)
+
+
+@pytest.mark.parametrize(
+    ("box", "nose", "subject"),
+    [
+        ((0.4, 0.2, 0.6, 0.5), 0, True),
+        ((0.4, 0.2, 0.6, 0.5), 0.95, True),
+        ((0.4, 0.2, 0.6, 0.5), -0.95, True),
+        ((0.4, 0.2, 0.6, 0.5), 1.05, False),
+        ((0.4, 0.2, 0.6, 0.5), -1.05, False),
+        # the centre is 0.11 and 0.09 from each side of the frame
+        ((0.01, 0.4, 0.21, 0.6), 0, True),
+        ((0, 0.4, 0.18, 0.6), 0, False),
+        ((0.79, 0.4, 0.99, 0.6), 0, True),
+        ((0.82, 0.4, 1, 0.6), 0, False),
+        ((0.4, 0.01, 0.6, 0.21), 0, True),
+        ((0.4, 0, 0.6, 0.18), 0, False),
+        ((0.4, 0.79, 0.6, 0.99), 0, True),
+        ((0.4, 0.82, 0.6, 1), 0, False),
+    ],
+)
+def test_subjects(
+    box: tuple[float, float, float, float], nose: float, subject: bool
+) -> None:
+    found = np.concatenate(
+        [face([1], focus=1), face([1], box, focus=2, landmarks=landmarks(nose=nose))]
+    )
+    assert faces.subjects(found)["focus"].tolist() == [1, 2][: 1 + subject]
+    assert len(faces.subjects(found[:0])) == 0
+
+
+def test_landmark_values_of_many_faces_at_once() -> None:
+    each = [landmarks(0.02), landmarks(0.25, 0.085), landmarks(0.2, -0.11, 0.5, 0.4)]
+    for value in faces.eyes_open, faces.smile, faces.turn:
         assert value(np.stack(each)).tolist() == pytest.approx(
             [float(value(one)) for one in each], abs=1e-6
         )
         assert value(np.zeros((0, 106, 2), np.float32)).shape == (0,)
 
 
-@pytest.mark.parametrize("turn", [0.5, -1.2, 3.0])
-def test_display_values_do_not_depend_on_roll(turn: float) -> None:
-    upright, turned = landmarks(0.2, 0.08), landmarks(0.2, 0.08, turn)
-    assert faces.eyes_open(turned) == pytest.approx(faces.eyes_open(upright), abs=0.01)
-    assert faces.smile(turned) == pytest.approx(faces.smile(upright), abs=0.01)
+@pytest.mark.parametrize("roll", [0.5, -1.2, 3.0])
+def test_landmark_values_do_not_depend_on_roll(roll: float) -> None:
+    upright, rolled = landmarks(0.2, 0.08, nose=0.4), landmarks(0.2, 0.08, roll, 0.4)
+    assert faces.eyes_open(rolled) == pytest.approx(faces.eyes_open(upright), abs=0.01)
+    assert faces.smile(rolled) == pytest.approx(faces.smile(upright), abs=0.01)
+    assert faces.turn(rolled) == pytest.approx(faces.turn(upright), abs=0.01)
     assert 0 < faces.eyes_open(upright) < 10 and 5 < faces.smile(upright) < 10
+    assert 0 < faces.turn(upright) < 1
