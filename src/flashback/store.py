@@ -20,6 +20,7 @@ PRODUCERS = {
     "embedding": "siglip2-so400m-patch14-384@1",
     "focus": "laplacian-tiles@1",
     "exposure": "clipping@1",
+    "shake": "slopes-alike@1",
     "faces": "faces-buffalo_l@1",
 }
 

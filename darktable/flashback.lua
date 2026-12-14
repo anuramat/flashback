@@ -1,6 +1,6 @@
 -- flashback in darktable's lighttable: a panel that orders and groups the shown images
 -- by what `flashback` has stored for their photos, and image information fields with a photo's
--- focus and exposure; see docs/panel.md
+-- focus, shake and exposure; see docs/panel.md
 --
 -- needs darktable's sort order "script", and @flashback@ and @jq@ replaced by the two commands
 local dt = require "darktable"
@@ -44,13 +44,14 @@ end
 -- what is stored for a photo as one number: name, where `info` prints it, how to show it
 local numbers = {
   { "focus", ".focus", "%.0f", 1 },
+  { "shake", ".shake", "%.2f", 1 },
   { "clipped highlights", ".exposure.clip_high", "%.1f%%", 100 },
   { "clipped shadows", ".exposure.clip_low", "%.1f%%", 100 },
   { "median brightness", ".exposure.median", "%.2f", 1 },
 }
 
 local keys = dt.new_widget("combobox") { label = "sort by" }
-local row = '.[] | select(.focus and .exposure) | "' -- the numbers of a photo, then its file
+local row = '.[] | select(.focus and .shake and .exposure) | "' -- the numbers of a photo, then its file
 local stored, asked = {}, nil -- file -> the numbers of a scanned photo; the file asked about last
 for i, number in ipairs(numbers) do
   keys[i] = number[1]

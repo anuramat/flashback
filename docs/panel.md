@@ -32,7 +32,7 @@ grouped.
 
 | Control | What it does |
 |---|---|
-| "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
+| "sort by", "sort" | orders the images by one number of `info`, the highest first: `focus`, `shake`, or `clip_high`, `clip_low` or `median` of `exposure`. "similarity" is the order of the leaves of `clusters` instead, in which similar photos are adjacent. |
 | text, "search" | orders the images as `search` ranks them for the text |
 | "like", "unlike", "similar to all", "similar to any" | order the images as `similar` ranks them. Its `--to` references are the images with a colour label that is ticked in "like", or the selected images when none is ticked; its `--unlike` references are the images with a label ticked in "unlike". "similar to all" ranks by the mean, "similar to any" with `--nearest`, for examples of several kinds. |
 | "group bursts" | makes a darktable group of each burst that `bursts` finds among the selected images, led by the best shot |
@@ -68,9 +68,11 @@ grouped.
 
 ## Image information
 
-"focus", "clipped highlights", "clipped shadows" and "median
-brightness" of the photo under the pointer: the same four numbers,
-clipping as a percentage of the pixels. An unscanned photo has `-`.
+"focus", "shake", "clipped highlights", "clipped shadows" and "median
+brightness" of the photo under the pointer: the same five numbers,
+clipping as a percentage of the pixels. An unscanned photo has `-`,
+and so does one that lacks any of the numbers: after an update of
+`flashback` that adds one, until it is scanned again.
 What was read is kept until darktable exits, except for unscanned
 photos, which are asked about again.
 

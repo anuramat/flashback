@@ -17,6 +17,11 @@ from flashback import models, pictures, store
 from flashback.pictures import exiftool
 
 GRID = 16
+SHAKE_SIDE = 2048  # shake is measured on a picture of about this long side,
+SHAKE_SMALLEST = 64  # and on halvings of it down to this short side
+# the directions that it is measured along, as the step of a pixel: down, right
+DIRECTIONS = (0, 1), (1, 1), (1, 0), (1, -1)
+REACH = 3  # how many steps apart the slopes of a picture are compared
 WORKERS = 8  # threads loading photos ahead of the models
 
 
@@ -77,6 +82,41 @@ def focus(photo: Photo) -> float:
     return variances.flatten().topk(GRID * GRID // 10).values.mean().item()
 
 
+def smear(luma: torch.Tensor, down: int, right: int) -> float:
+    """The length in pixels over which the slope along a direction stays alike.
+
+    A sharp edge that the direction crosses has a slope in one place; one that
+    is blurred along the direction by some length has it over that length.
+    """
+    margin = REACH + 1
+    height, width = (side - 2 * margin for side in luma.shape)
+
+    def moved(steps: int) -> torch.Tensor:
+        top, left = margin + steps * down, margin + steps * right
+        return luma[top : top + height, left : left + width]
+
+    slopes = [moved(steps + 1) - moved(steps) for steps in range(REACH + 1)]
+    alike = torch.stack([(slopes[0] * slope).mean() for slope in slopes])
+    alike = alike / alike[0].clamp(min=1e-9)
+    # the area below `alike`, from no step apart to REACH steps apart
+    area = (alike.sum() - (alike[0] + alike[-1]) / 2).clamp(min=0)
+    return area.item() * (down * down + right * right) ** 0.5
+
+
+def shake(photo: Photo) -> float:
+    pool = torch.nn.functional.avg_pool2d
+    luma = photo.luma[None]
+    picture = pool(luma, max(1, round(max(luma.shape) / SHAKE_SIDE)))
+    found = [0.0]  # of a picture too small to tell
+    while min(picture.shape[1:]) >= SHAKE_SMALLEST:
+        a, b, c, d = (smear(picture[0], *direction) ** 2 for direction in DIRECTIONS)
+        # a blur along one direction is longer along it than across it, and
+        # this is by how much, whatever the direction; one to all sides is not
+        found.append(((a - c) ** 2 + (b - d) ** 2) ** 0.25)
+        picture = pool(picture, 2)
+    return max(found)
+
+
 def exposure(photo: Photo) -> dict[str, float]:
     brightest = photo.pixels.amax(dim=2)
     return {
@@ -107,6 +147,7 @@ PRODUCE: dict[str, Callable[[Photo], Any]] = {
     "embedding": embedding,
     "focus": focus,
     "exposure": exposure,
+    "shake": shake,
     "faces": faces,
 }
 

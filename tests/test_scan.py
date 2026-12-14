@@ -491,6 +491,76 @@ def test_focus_matches_definition(run: Run, photos: Path) -> None:
     )
 
 
+def blobs(size: tuple[int, int] = (1024, 768), grain: float = 6) -> np.ndarray:
+    """Light and dark patches with sharp edges that run in every direction."""
+    noise = np.random.default_rng(0).integers(0, 255, size[::-1], np.uint8)
+    soft = np.asarray(Image.fromarray(noise).filter(ImageFilter.GaussianBlur(grain)))
+    return np.where(soft > np.median(soft), 192, 64).astype(np.uint8)
+
+
+def smeared(pixels: np.ndarray, length: int, down: int, right: int) -> Image.Image:
+    """The picture as a camera takes it that moves `length` steps while it does."""
+    steps = ((step * down, step * right) for step in range(length))
+    moved = np.mean([np.roll(pixels, step, (0, 1)) for step in steps], axis=0)
+    return Image.fromarray(moved.astype(np.uint8)).convert("RGB")
+
+
+def shakes(
+    run: Run, photos: Path, pictures: dict[str, Image.Image]
+) -> dict[str, float]:
+    for name, picture in pictures.items():
+        jpeg(photos / f"{name}.jpg", picture)
+    run("scan", photos)
+    return {
+        Path(record["path"]).stem: record["shake"] for record in run("info", photos)
+    }
+
+
+def test_shake(run: Run, photos: Path) -> None:
+    sharp = blobs()
+    moving = {"right": (0, 1), "down": (1, 0), "diagonal": (1, 1), "other": (1, -1)}
+    shake = shakes(
+        run,
+        photos,
+        {name: smeared(sharp, 9, *step) for name, step in moving.items()}
+        | {
+            "sharp": smeared(sharp, 1, 0, 0),
+            "slight": smeared(sharp, 3, 0, 1),
+            # blurred to all sides, as when out of focus
+            "round": smeared(sharp, 1, 0, 0).filter(ImageFilter.GaussianBlur(4)),
+            "flat": Image.new("RGB", (1024, 768), (128, 128, 128)),
+            "tiny": smeared(sharp[:48, :48], 9, 0, 1),
+            # the same scene and the same shake of the camera at two picture sizes
+            "double": smeared(blobs((2048, 1536), 12), 18, 0, 1),
+            "fourfold": smeared(blobs((4096, 3072), 24), 36, 0, 1),
+        },
+    )
+    assert shake["sharp"] < 0.3
+    assert all(shake[name] > 1.8 for name in moving)
+    assert 1 < shake["slight"] < shake["right"]
+    assert shake["round"] < 0.5
+    assert shake["flat"] == 0
+    assert shake["tiny"] == 0  # too small to tell
+    assert shake["double"] > 1.8
+    assert shake["fourfold"] == pytest.approx(shake["double"], rel=0.1)
+
+
+def test_shake_matches_definition(run: Run, photos: Path) -> None:
+    edge = np.full((768, 1024), 64, np.uint8)
+    edge[:, 512:] = 192
+    shake = shakes(
+        run,
+        photos,
+        {"across": smeared(edge, 9, 0, 1), "along": smeared(edge, 9, 1, 0)},
+    )
+    # The slope is in nine places across the edge. Up to three steps apart, 9, 8,
+    # 7 and 6 of them meet: the area below 1, 8/9, 7/9 and 6/9 is 2.5. Along the
+    # edge there is no slope, and both diagonals cross it alike.
+    assert shake["across"] == pytest.approx(2.5, abs=0.1)
+    # untouched, the slope is in one place: the area below 1, 0, 0 and 0
+    assert shake["along"] == pytest.approx(0.5, abs=0.05)
+
+
 def test_face_output(run: Run, photos: Path) -> None:
     left = texture().crop((0, 0, 128, 192))
     image = Image.new("RGB", (256, 192), BLACK)

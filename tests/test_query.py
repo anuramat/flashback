@@ -82,10 +82,12 @@ def test_info_format(run: Run, photos: Path) -> None:
         "meta",
         "focus",
         "exposure",
+        "shake",
         "faces",
     }
     assert record["meta"]["time"] == "2026-05-01T14:03:22.410"
     assert isinstance(record["focus"], float)
+    assert isinstance(record["shake"], float)
     assert record["exposure"].keys() == {"clip_high", "clip_low", "median"}
     assert [found["name"] for found in record["faces"]] == [None, None]
     assert [found["labelled"] for found in record["faces"]] == [False, False]

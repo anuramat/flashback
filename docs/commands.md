@@ -41,6 +41,7 @@ the numbers of many photos and not their people.
            "width": 8256, "height": 5504},
   "focus": 812.4,
   "exposure": {"clip_high": 0.012, "clip_low": 0.0, "median": 0.42},
+  "shake": 0.41,
   "faces": [{"box": [0.41, 0.22, 0.53, 0.40], "confidence": 0.93,
              "focus": 640.1, "eyes_open": 8.7, "smile": 5.2,
              "name": "Alice", "labelled": false}]}]

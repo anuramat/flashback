@@ -43,6 +43,12 @@ than `flashback-faces`.
     as the head pose of InsightFace's 3D landmark model does (AUC
     0.9995 for both), which would cost 135 ms of CPU time per face and
     a rescan.
+- `shake` has not been tried on real shoots: the photos it was checked
+  on were shaken on purpose, most of them heavily, and scaled to a
+  long side of 2048. Its constants are from that check: the long side
+  of 2048, the short side of 64 that halving stops at, and the 3 steps
+  that slopes are compared over. On four photos of a keyboard in low
+  light, sharp at a glance, it is 0.85.
 - The face labelling window:
   - opening the whole library at once needs faster grouping in
     `flashback`;
