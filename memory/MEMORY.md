@@ -2,4 +2,4 @@
 - [Panel in darktable](panel-test.md) -- drive `darktable/flashback.lua` in a real darktable from a `luarc`: made-up store, waiting, timing, big collections
 - [Real darktable check](darktable-real-check.md) -- check `flashback darktable` against a library that darktable made; always with a scratch `--configdir`
 - [Face models on the CPU](face-models-on-cpu.md) -- decided: ONNX Runtime's MIGraphX provider doesn't work; SigLIP stays in float16 on the GPU
-- [Validation datasets](validation-datasets.md) -- public sets for blur and head turn, and how to download them without a login
+- [Validation datasets](validation-datasets.md) -- public sets for blur, head turn and face recognition, and how to download them without a login
