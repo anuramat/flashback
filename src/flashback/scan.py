@@ -1,19 +1,23 @@
 """The scan command: the only code that runs models on photos."""
 
+import io
+import sqlite3
 import sys
 import traceback
-from collections import deque
+from collections import defaultdict, deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from functools import cached_property
+from itertools import chain
 from typing import Any
 
 import numpy as np
 import torch
-from PIL import Image
+from PIL import Image, ImageOps
 
 from flashback import models, pictures, store
+from flashback.faces import needed
 from flashback.pictures import exiftool
 
 GRID = 16
@@ -159,8 +163,13 @@ INPUTS: dict[str, Callable[[Photo], Any]] = {
 }
 
 
-def load(path: str, device: str) -> tuple[str, Photo, dict[str, Any]]:
-    """A photo's fingerprint, the inputs of its models and its other outputs."""
+def load(
+    path: str, device: str, bare: dict[str, list[list[float]]]
+) -> tuple[str, Photo, dict[str, Any]]:
+    """A photo's fingerprint, the inputs of its models and its other outputs.
+
+    Makes the crops of its faces, and of the boxes in `bare`, by fingerprint.
+    """
     fingerprint = store.fingerprint(path)
     with closing(store.cache()) as db:  # connections are not shared by threads
         missing = store.PRODUCERS.keys() - store.load(db, fingerprint).keys()
@@ -168,8 +177,11 @@ def load(path: str, device: str) -> tuple[str, Photo, dict[str, Any]]:
     for name in missing & INPUTS.keys():
         INPUTS[name](photo)
     outputs = {name: PRODUCE[name](photo) for name in missing - INPUTS.keys()}
-    if "faces" in outputs:  # while the photo is decoded, for the window
-        pictures.save_crops(photo.image, fingerprint, outputs["faces"]["box"].tolist())
+    boxes = [*bare.get(fingerprint, ())]
+    if "faces" in outputs:  # while the photo is decoded, for the window and for labels
+        boxes += outputs["faces"]["box"].tolist()
+    if boxes:
+        pictures.save_crops(photo.image, fingerprint, boxes)
     return fingerprint, photo, outputs
 
 
@@ -183,17 +195,62 @@ def ahead[T](items: Iterable[T], count: int) -> Iterator[T]:
     yield from drawn
 
 
-def scan(paths: list[str], device: str | None = None) -> dict[str, Any]:
-    db = store.cache()
+def picture_faces(picture: bytes) -> np.ndarray:
+    """The faces on the picture of a label.
+
+    It gets a border as wide as itself: of the faces that fill the image they
+    are on, the detector misses every third.
+    """
+    image = Image.open(io.BytesIO(picture)).convert("RGB")
+    photo = Photo("", "cpu")
+    photo.image = ImageOps.expand(image, image.width)
+    return faces(photo)
+
+
+def scan_pictures(
+    db: sqlite3.Connection, state: sqlite3.Connection, pool: ThreadPoolExecutor
+) -> None:
+    """Computes the faces of the pictures of labels where they are missing."""
+    missing = (
+        (fingerprint, picture)
+        for (picture,) in state.execute(
+            "SELECT picture FROM label WHERE picture IS NOT NULL"
+        )
+        if "faces"
+        not in store.load(db, fingerprint := store.digest(io.BytesIO(picture)))
+    )
+    jobs = ((key, pool.submit(picture_faces, picture)) for key, picture in missing)
+    for fingerprint, job in ahead(jobs, WORKERS):
+        with db:
+            store.save(db, fingerprint, "faces", job.result())
+
+
+def scan(
+    paths: list[str], device: str | None = None, prune: bool = False
+) -> dict[str, Any]:
+    db, state = store.cache(), store.state()
     device = device or models.default_device()
-    paths = list(filter(store.supported, store.expand(paths)))
-    computed = current = 0
-    failed = []
+    sets = [list(filter(store.supported, store.expand([path]))) for path in paths]
+    if prune and not all(sets):  # e.g. a drive that is not mounted
+        raise LookupError(f"no photos in {paths[sets.index([])]}, so nothing is pruned")
+    photos = [*chain(*sets)]
+    computed = current = pruned = 0
+    seen, failed = set(), []
+    # labels without a picture, made before labels had one or when the photo
+    # could not be decoded: fingerprint -> boxes
+    bare = defaultdict(list)
+    for fingerprint, *box in state.execute(
+        "SELECT fingerprint, x1, y1, x2, y2 FROM label"
+        " WHERE picture IS NULL AND NOT negative"
+    ):
+        bare[fingerprint].append(box)
     # exiftool dies with the thread that started it, hence not a worker thread
     with exiftool(), ThreadPoolExecutor(WORKERS) as pool:
-        jobs = ahead((pool.submit(load, path, device) for path in paths), WORKERS)
-        for number, (path, job) in enumerate(zip(paths, jobs, strict=True), 1):
-            print(f"[{number}/{len(paths)}] {path}", file=sys.stderr)
+        jobs = ahead(
+            (pool.submit(load, path, device, bare) for path in photos), WORKERS
+        )
+        for number, (path, job) in enumerate(zip(photos, jobs, strict=True), 1):
+            print(f"[{number}/{len(photos)}] {path}", file=sys.stderr)
             try:
                 fingerprint, photo, outputs = job.result()
                 # read again: an identical copy may have been committed meanwhile
@@ -203,15 +260,32 @@ def scan(paths: list[str], device: str | None = None) -> dict[str, Any]:
                 with db:  # a photo is committed when done
                     for name in missing:
                         store.save(db, fingerprint, name, outputs[name])
+                for box in bare.get(fingerprint, ()):
+                    picture = pictures.crop_file(fingerprint, box).read_bytes()
+                    with state:
+                        state.execute(
+                            "UPDATE label SET picture = ? WHERE picture IS NULL"
+                            " AND NOT negative AND fingerprint = ?"
+                            " AND (x1, y1, x2, y2) = (?, ?, ?, ?)",
+                            (picture, fingerprint, *box),
+                        )
             except Exception:
                 traceback.print_exc()
                 failed.append(path)
             else:
+                seen.add(fingerprint)
                 computed += bool(missing)
                 current += not missing
+        scan_pictures(db, state, pool)
+    if prune:
+        # a photo that failed is there, unless it cannot even be read
+        kept = seen | {store.fingerprint(path) for path in failed} | needed(db)
+        pruned = store.prune(kept)
+        pictures.prune(kept)
     return {
         "computed": computed,
         "current": current,
         "failed": len(failed),
         "failed_paths": failed,
+        "pruned": pruned,
     }

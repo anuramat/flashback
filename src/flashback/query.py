@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from itertools import chain, groupby
 from operator import itemgetter
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -251,12 +252,19 @@ def likeness(image: str | np.ndarray, paths: list[str]) -> dict[str, float]:
 
 
 def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]:
-    """A face is labelled as one name, or else as not being each of several."""
+    """A face is labelled as one name, or else as not being each of several.
+
+    With a name goes a picture of the face, which outlasts the photo.
+    """
+    from flashback import pictures
+
     check_name(name)
     cache, state = store.cache(), store.state()
+    crops = [None] * len(faces) if negative else pictures.crops(faces)
     labelled = 0
     with state:
-        for fingerprint, box in (locate(cache, face) for face in faces):
+        for face, crop in zip(faces, crops, strict=True):
+            fingerprint, box = locate(cache, face)
             found = labels(state, fingerprint, box)
             if negative and any(
                 other != name and not rejected for _, other, rejected in found
@@ -265,8 +273,8 @@ def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]
             # a name replaces every label, a rejection those about its name
             remove_labels(state, fingerprint, box, name if negative else None)
             state.execute(
-                "INSERT INTO label VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (fingerprint, *box, name, negative),
+                "INSERT INTO label VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (fingerprint, *box, name, negative, crop and Path(crop).read_bytes()),
             )
             labelled += 1
     return {"labelled": labelled}

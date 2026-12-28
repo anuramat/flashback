@@ -52,7 +52,7 @@ than `flashback-faces`.
 - The face labelling window:
   - opening the whole library at once needs faster grouping in
     `flashback`;
-  - the constants: 256 pixels and the factor 1.5 of a crop, 2048
+  - the constants: 512 pixels and the factor 1.5 of a crop, 2048
     pixels of a preview, 4 faces per `crops` call.
 - `similar` has not been tried on real photos, by the mean or with
   `--nearest`, and the [panel](panel.md) has not been used on them.
@@ -65,6 +65,9 @@ than `flashback-faces`.
 
 ## Gaps
 
+- The face detector misses about a third of the faces that fill their
+  image. The pictures of labels get a border against that; close-ups
+  and the image of a face search do not.
 - Only JPEG and Nikon NEF are accepted. Other RAW formats may work if
   the preview extractor handles them, but their files are skipped.
 - `people` and `clusters` take about 0.19 s for one photo, barely inside

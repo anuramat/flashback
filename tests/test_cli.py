@@ -7,6 +7,7 @@ from flashback.cli import build_parser
     "argv",
     [
         "scan --device cpu a.nef dir",
+        "scan --prune dir other",
         "info a.nef b.jpg",
         "info --no-faces dir",
         "clusters dir",
@@ -37,6 +38,8 @@ def test_accepts(argv: str) -> None:
     [
         "",
         "scan",
+        "scan --prune",
+        "info --prune dir",
         "search dog",
         "similar dir",
         "similar --to a.nef",
@@ -60,5 +63,6 @@ def test_defaults() -> None:
     similar = build_parser().parse_args(["similar", "--to", "a", "dir"])
     assert (similar.nearest, similar.unlike) == (False, [])
     assert not build_parser().parse_args(["label", "Alice", "a.nef#0"]).negative
+    assert not build_parser().parse_args(["scan", "dir"]).prune
     assert build_parser().parse_args(["info", "dir"]).with_faces
     assert not build_parser().parse_args(["info", "--no-faces", "dir"]).with_faces

@@ -5,7 +5,14 @@ SQLite databases:
 
 - `cache.db` -- model output. One row per
   `(fingerprint, output name)`: producer id and payload. Safe to delete.
-- `state.db` -- user state: face labels.
+  The picture of a label has a fingerprint too, and `faces` as its only
+  output, computed with a black border around it that is as wide as the
+  picture: without one, the detector misses a third of the faces.
+- `state.db` -- user state: face labels, one row per label, with the
+  JPEG picture of the face.
+
+Only `scan --prune` deletes rows of `cache.db`, and only labelling
+commands those of `state.db`.
 
 Queries MUST work while a scan is running (SQLite WAL). Copying the
 directory to another machine carries everything; nothing in it refers

@@ -675,7 +675,7 @@ def test_crops_arrive(shoot: Path, cache_home: Path) -> None:
     broken = f"{shoot / 'e.jpg'}#0"
     assert session.crops[broken] is None
     assert all(
-        file and Path(file).parent == cache_home / "crops"
+        file and Path(file).parent == cache_home / "crops-512"
         for face, file in session.crops.items()
         if face != broken
     )
@@ -1009,7 +1009,9 @@ def test_runs_without_pytorch(shoot: Path, cache_home: Path) -> None:
     document = json.loads(result.stdout)
     assert document["rows"][0][0] == "Bob" and document["names"] == ["Bob"]
     assert len(document["crops"]) == 6 and None not in document["crops"]
-    assert all(Path(file).parent == cache_home / "crops" for file in document["crops"])
+    assert all(
+        Path(file).parent == cache_home / "crops-512" for file in document["crops"]
+    )
     assert Path(document["preview"]).parent == cache_home / "previews"
     assert document["loaded"] == []
     # the check has teeth: what needs PyTorch does fail

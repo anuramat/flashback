@@ -1,5 +1,6 @@
 """Face labels, name resolution and the values derived from landmarks."""
 
+import io
 import re
 import sqlite3
 from collections import defaultdict
@@ -14,6 +15,9 @@ from flashback.store import Record
 
 MATCH_IOU = 0.5  # a label belongs to the detected face it overlaps this much
 NAME_SIMILARITY = 0.45  # to be tuned on real data
+# The face that the picture of a label was made of is centred on it, up to
+# this share of the bordered picture, which is a quarter of that face.
+OFF_CENTRE = 0.05
 
 # The 106 landmarks: the contours of the two eyes and of the mouth, the
 # mouth corners, the contours of the two cheeks and the tip of the nose.
@@ -168,6 +172,37 @@ def remove_labels(
     return len(removed)
 
 
+def portrayed(cache: sqlite3.Connection, picture: bytes | None) -> list[np.ndarray]:
+    """The embedding of the face that the picture of a label was made of.
+
+    Empty if there is no picture, or if the face has not been found on it.
+    """
+    if picture is None:
+        return []
+    found = store.load(cache, store.digest(io.BytesIO(picture))).get("faces", ())
+
+    def offset(face: np.void) -> float:
+        return abs((face["box"][:2] + face["box"][2:]) / 2 - 0.5).max()
+
+    nearest = sorted(found, key=offset)[:1]
+    return [face["embedding"] for face in nearest if offset(face) < OFF_CENTRE]
+
+
+def needed(cache: sqlite3.Connection) -> set[str]:
+    """The fingerprints that labels need, whether or not their photos still exist.
+
+    That is the picture of a label, or the photo itself if the picture is no
+    substitute for it.
+    """
+    rows = store.state().execute(
+        "SELECT fingerprint, picture FROM label WHERE NOT negative"
+    )
+    return {
+        store.digest(io.BytesIO(picture)) if portrayed(cache, picture) else fingerprint
+        for fingerprint, picture in rows
+    }
+
+
 class Resolved(NamedTuple):
     """What the labels make of a face."""
 
@@ -181,28 +216,41 @@ class Names:
     """Name resolution: the labels joined with the stored faces."""
 
     def __init__(self) -> None:
-        # fingerprint -> (box, name, negative) of its labels
+        # fingerprint -> (rowid, box, name, negative) of its labels
         self.labels = defaultdict(list)
-        for fingerprint, *box, name, negative in store.state().execute(
-            "SELECT * FROM label ORDER BY rowid"
+        cache, state = store.cache(), store.state()
+        for rowid, fingerprint, *box, name, negative in state.execute(
+            "SELECT rowid, fingerprint, x1, y1, x2, y2, name, negative FROM label"
+            " ORDER BY rowid"
         ):
-            self.labels[fingerprint].append((box, name, negative))
-        cache = store.cache()
+            self.labels[fingerprint].append((rowid, box, name, negative))
         references = defaultdict(list)
-        for fingerprint in self.labels:
-            for face in store.load(cache, fingerprint).get("faces", ()):
-                for name in self.labelled(fingerprint, face)[0]:
-                    references[name].append(face["embedding"])
+        for fingerprint, labels in self.labels.items():
+            found = store.load(cache, fingerprint).get("faces", ())
+            for rowid, box, name, negative in labels:
+                if negative:
+                    continue
+                references[name] += [
+                    face["embedding"]
+                    for face in found
+                    if iou(box, face["box"]) >= MATCH_IOU
+                ] or portrayed(  # the photo is gone, or not scanned
+                    cache,
+                    *state.execute(
+                        "SELECT picture FROM label WHERE rowid = ?", (rowid,)
+                    ).fetchone(),
+                )
         # name -> embeddings of the faces carrying a positive label for it
         self.references = {
             name: np.array(embeddings, np.float32)
             for name, embeddings in references.items()
+            if embeddings
         }
 
     def labelled(self, fingerprint: str, face: np.void) -> tuple[list[str], list[str]]:
         """The names a face is labelled as being, and as not being."""
         names = [], []
-        for box, name, negative in self.labels.get(fingerprint, ()):
+        for _, box, name, negative in self.labels.get(fingerprint, ()):
             if iou(box, face["box"]) >= MATCH_IOU:
                 names[negative].append(name)
         return names

@@ -91,9 +91,10 @@ files, one per face in order.
 
 - A crop is the square centred on the face's box whose side is 1.5
   times the longer side of the box, in pixels of the analysed image,
-  scaled to 256 x 256 and stored as JPEG. What lies outside the image
-  is black.
-- Files live in `$XDG_CACHE_HOME/flashback/crops/` and are named
+  scaled to 512 x 512 and stored as JPEG. What lies outside the image
+  is black. A label keeps a copy of it for good, so a later size or
+  scale does not reach the labels that exist.
+- Files live in `$XDG_CACHE_HOME/flashback/crops-512/` and are named
   `FINGERPRINT-X1-Y1-X2-Y2.jpg`, the box fractions multiplied by 10000
   and rounded. A crop is therefore never stale. The directory is safe
   to delete.
@@ -308,7 +309,7 @@ hand.
 
 1. `label_counts()` returns exactly the names that have a label, each
    with the number of its labels, in the order of `people`.
-2. `crops` returns one file per face in order. Each is a 256 x 256 JPEG
+2. `crops` returns one file per face in order. Each is a 512 x 512 JPEG
    showing that face: for a face at the edge of the image the part
    outside is black, and for a rotated RAW file the crop comes from the
    oriented preview.
@@ -405,5 +406,7 @@ hand.
 - On X11, GTK does not hand over a large image of the clipboard, as
   seen with a PNG of 12 MB, and `Ctrl+V` then does nothing. On Wayland
   it does.
-- Crops and previews of deleted photos are never removed.
+- Crops and previews of deleted photos stay until `scan --prune`.
+- Naming faces whose crops have not arrived yet decodes their photos
+  first, as labels hold the crops.
 - Installing the distribution pulls in GTK.

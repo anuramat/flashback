@@ -2,7 +2,8 @@
 
 The fake models make a person a colour: the embedding of an image is its mean
 colour, and each half of an image that is not dark is a face whose embedding is
-the mean colour of that half.
+the mean colour of that half. The picture of a label shows one face, whose
+embedding is the colour in its middle.
 """
 
 import io
@@ -20,7 +21,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from flashback import cli, faces, store
+from flashback import cli, faces, pictures, store
 
 RED, GREEN, BLUE, GREY, BLACK = (
     (255, 0, 0),
@@ -82,12 +83,16 @@ def detect_faces(rgb: np.ndarray) -> list[Any]:
     print("libraries print to stdout")
     height, width = rgb.shape[:2]
     found = []
-    for x1, x2 in ((0, width // 2), (width // 2, width)):
-        colour = rgb[:, x1:x2].reshape(-1, 3).mean(axis=0)
+    boxes = [(0, 0, width // 2, height), (width // 2, 0, width, height)]
+    if height == width == 3 * pictures.CROP_SIDE:  # with the border that scan adds
+        middle = width // 2
+        boxes = [(middle - 9, middle - 9, middle + 9, middle + 9)]
+    for x1, y1, x2, y2 in boxes:
+        colour = rgb[y1:y2, x1:x2].reshape(-1, 3).mean(axis=0)
         if colour.max() > 64:
             embedding = np.zeros(512, np.float32)
             embedding[:3] = unit(colour)
-            box = np.array([x1, 0, x2, height], np.float32)
+            box = np.array([x1, y1, x2, y2], np.float32)
             found.append(
                 SimpleNamespace(
                     bbox=box,
@@ -300,6 +305,12 @@ def face(
     stored["landmarks"] = landmarks
     stored["embedding"][0, : len(embedding)] = embedding
     return stored
+
+
+def label_pictures(home: Path) -> list[Any]:
+    """The picture of every stored label."""
+    rows = sqlite3.connect(home / "state.db").execute("SELECT picture FROM label")
+    return [picture for (picture,) in rows]
 
 
 def snapshot(directory: Path) -> dict[str, tuple[bytes, int]]:

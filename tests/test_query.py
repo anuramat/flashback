@@ -546,10 +546,11 @@ def test_queries_run_without_model_libraries(
     ]
     run("scan", photos)
     imported(config, *paths)
-    blocked = ("torch", "transformers", "insightface", "onnxruntime", "exiftool")
+    # exiftool too: only `label` may decode a photo, to take a picture of the face
     program = (
         "import sys\n"
-        f"for name in {blocked}:\n"
+        "blocked = ['torch', 'transformers', 'insightface', 'onnxruntime']\n"
+        "for name in blocked + ['exiftool'] * (sys.argv[1] != 'label'):\n"
         "    sys.modules[name] = None\n"
         "from flashback.cli import main\n"
         "main()\n"

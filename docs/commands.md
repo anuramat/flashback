@@ -13,7 +13,7 @@ result. Query commands never scan.
 
 Exit status is 0 on success and non-zero on any error.
 
-## `flashback scan [--device DEVICE] PATH...`
+## `flashback scan [--device DEVICE] [--prune] PATH...`
 
 Computes every missing or non-current output for each photo of the
 set. `--device` is the PyTorch device of the embedding model, by
@@ -24,9 +24,33 @@ default the GPU if PyTorch finds one.
 - A photo that fails is reported and does not stop the scan; the exit
   status is then non-zero.
 - When it computes `faces`, it also makes the crops of the faces for
-  the [window](window.md), so that the window shows them at once.
+  the [window](window.md) and for labels, so that both have them at
+  once.
+- It also computes the faces on the pictures of all [labels](#people)
+  where they are missing, and takes the picture for each label on a
+  photo of the set that has none.
 - Progress goes to stderr. The JSON summary counts photos computed,
-  already current and failed, and lists the failed paths.
+  already current and failed, and lists the failed paths. `pruned` is
+  the number of photos and pictures of labels forgotten.
+
+```json
+{"computed": 12, "current": 4310, "failed": 1, "failed_paths": ["x.nef"], "pruned": 87}
+```
+
+With `--prune`, it then forgets every photo that is not in the set: its
+outputs, crops and previews are deleted. The set has to be all the
+photos there are, e.g. the root of the library, as the store does not
+know where a photo was: scanning one shoot with `--prune` forgets all
+the others.
+
+- A photo that was moved or renamed within the set is kept, and so is
+  one with a copy left in it.
+- Labels are kept, and names resolve as before: what they need of a
+  photo that is gone is not deleted.
+- Before anything is scanned, it fails if a `PATH` has no photo, as when
+  a drive is not mounted. After the scan, it deletes nothing if a photo
+  of the set cannot be read. A photo that failed otherwise is kept.
+- What it deletes by mistake, a scan computes again.
 
 ## `flashback info [--no-faces] PATH...`
 
@@ -153,11 +177,16 @@ ends.
 A face is written `PATH#INDEX`, where `INDEX` is the zero-based
 position in that photo's `faces` as printed by `info`.
 
-**State.** A label is `(fingerprint, box, name, negative)`. It records
-a fact about a photo -- "the face at this box is Alice" or "is not
-Alice" -- and no embedding. A label is matched to a detected face by
+**State.** A label is `(fingerprint, box, name, negative, picture)`. It
+records a fact about a photo -- "the face at this box is Alice" or "is
+not Alice" -- and no embedding. A label is matched to a detected face by
 box overlap (intersection over union >= 0.5), so labels survive a
 change of face model.
+
+A label that says who a face is holds a picture of it, so that it also
+survives the photo: the crop described in [window.md](window.md), 512
+pixels a side, 30 kB in the median. It is taken when the face is
+labelled, and by a later scan if the photo could not be decoded then.
 
 A face is labelled as being one name, or else as not being each of
 several, never both: that it is Alice says that it is nobody else.
@@ -180,7 +209,9 @@ or contains `|`, `,`, `;` or a control character.
 **Resolution**, used by `people` and `info`:
 
 1. The references of a name are the embeddings of all faces carrying a
-   positive label for it, in any scanned photo, not only in the set.
+   positive label for it, in any photo, not only in the set. The
+   embedding is the one stored for the photo, or, if that is gone or
+   not current, the one that `scan` found on the picture of the label.
 2. A face with a positive label has that name.
 3. Any other face takes the name whose nearest reference is most
    similar, if that cosine similarity is at least 0.45 and the face has
@@ -214,8 +245,18 @@ distance 0.55:
   no `faces`.
 - `named` is ordered by name, `unnamed` by group size, largest first.
 
-If `cache.db` is deleted, labels are kept but names resolve again only
-after the labelled photos have been rescanned.
+If `cache.db` is deleted, or the face model replaced, labels are kept
+and names resolve again after the next scan, whichever photos it is of.
+
+An embedding from a picture is not quite that from the photo. On 623
+faces of 260 photos of WIDER FACE, at least 40 pixels long, the cosine
+similarity of the two was 0.98 in the median and above 0.86 for 95%. On
+497 pairs of photos of LFW, half of them of one person, both told the
+same pairs apart at 0.45. The face was not found on its picture for 6%
+of the 623, and for 0.9% of those with a `confidence` of at least 0.7.
+Such a label needs its photo: `scan --prune` keeps the record of the
+photo, but once the face model is replaced, the label names nobody else
+until the photo is back.
 
 ## `flashback darktable [--configdir DIR]`
 

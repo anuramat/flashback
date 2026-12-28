@@ -3,6 +3,7 @@
 import base64
 import io
 import os
+import re
 import signal
 import sys
 import tempfile
@@ -41,7 +42,7 @@ ORIENTATIONS = {
 # the file types decoded as they are; of any other, an embedded preview is
 DECODED = {"JPEG", "PNG"}
 EXIFTOOL = threading.Lock()  # its process answers one thread at a time
-CROP_SIDE = 256
+CROP_SIDE = 512  # labels keep crops for good: enough for a later face model too
 CROP_SCALE = 1.5  # the side of a crop over the longer side of the face's box
 PREVIEW_SIDE = 2048
 
@@ -111,9 +112,17 @@ def crop(image: Image.Image, box: list[float]) -> Image.Image:
     return square.resize((CROP_SIDE, CROP_SIDE))
 
 
+def crop_home() -> Path:
+    return store.cache_home() / f"crops-{CROP_SIDE}"
+
+
+def preview_home() -> Path:
+    return store.cache_home() / "previews"
+
+
 def crop_file(fingerprint: str, box: list[float]) -> Path:
     corners = "-".join(str(round(fraction * 10000)) for fraction in box)
-    return store.cache_home() / "crops" / f"{fingerprint}-{corners}.jpg"
+    return crop_home() / f"{fingerprint}-{corners}.jpg"
 
 
 def save_crops(image: Image.Image, fingerprint: str, boxes: list[list[float]]) -> None:
@@ -154,9 +163,16 @@ def crops(faces: list[str]) -> list[str | None]:
 
 def preview(path: str) -> str:
     """A file holding the analysed image, scaled down to the side of a preview."""
-    file = store.cache_home() / "previews" / f"{store.fingerprint(path)}.jpg"
+    file = preview_home() / f"{store.fingerprint(path)}.jpg"
     if not file.exists():
         image = Photo(path).image
         image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
         write(image, file)
     return str(file)
+
+
+def prune(kept: set[str]) -> None:
+    """Deletes the crops and previews of the photos of every other fingerprint."""
+    for file in (*crop_home().glob("*.jpg"), *preview_home().glob("*.jpg")):
+        if re.split(r"[-.]", file.name)[0] not in kept:
+            file.unlink()

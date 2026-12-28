@@ -1,12 +1,27 @@
+import io
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
-from conftest import BLACK, BLUE, GREEN, RED, Run, angle, face, halves, jpeg, put
+from conftest import (
+    BLACK,
+    BLUE,
+    GREEN,
+    RED,
+    Run,
+    angle,
+    face,
+    halves,
+    jpeg,
+    label_pictures,
+    put,
+)
+from PIL import Image
 
-from flashback import faces, query, store
+from flashback import faces, pictures, query, store
 
 LEFT, RIGHT = (0.1, 0.2, 0.3, 0.6), (0.6, 0.2, 0.8, 0.6)
 NOT_ANYONE = {"rejected": ["Alice", "Bob", "Zoe"]}
@@ -403,11 +418,99 @@ def test_names_survive_losing_the_cache(run: Run, shoot: Path, home: Path) -> No
         path.unlink()
     lost = run("people", shoot)
     assert lost["named"] == [] and len(lost["unscanned"]) == 4
-    # names resolve again only once the labelled photos are rescanned
+    # any scan brings the names back, from the pictures of the labels
     run("scan", shoot / "b.jpg", shoot / "c.jpg", shoot / "d.jpg")
-    assert names(run("people", shoot)) == {"Alice": []}  # only who she is not
+    assert names(run("people", shoot)) == {
+        "Alice": [("c.jpg", 0, False)],
+        "Bob": [("b.jpg", 0, False)],
+    }
     run("scan", shoot)
     assert run("people", shoot) == before
+
+
+# acceptance criterion 12
+@pytest.mark.parametrize("prune", [["--prune"], []])
+def test_names_outlive_the_labelled_photo(
+    run: Run, shoot: Path, monkeypatch: pytest.MonkeyPatch, prune: list[str]
+) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0")
+    run("label", "Bob", f"{shoot / 'a.jpg'}#1")
+    (shoot / "a.jpg").unlink()
+    expected = {"Alice": [("b.jpg", 1, False), ("c.jpg", 0, False)]}
+    expected["Bob"] = [("b.jpg", 0, False)]
+    assert names(run("people", shoot)) == expected
+    # the record of the photo is forgotten, and the face model replaced
+    run("scan", *prune, shoot)
+    assert names(run("people", shoot)) == expected
+    monkeypatch.setitem(store.PRODUCERS, "faces", "faces-other@1")
+    assert run("people", shoot)["named"] == []
+    run("scan", *prune, shoot)
+    assert names(run("people", shoot)) == expected
+
+
+def test_label_keeps_a_picture_of_the_face(
+    run: Run, shoot: Path, home: Path, cache_home: Path
+) -> None:
+    target = f"{shoot / 'a.jpg'}#0"
+    run("label", "Alice", target)
+    (crop,) = pictures.crops([target])
+    assert crop and label_pictures(home) == [Path(crop).read_bytes()]
+    with Image.open(crop) as image:
+        assert image.size == (512, 512)
+    # who a face is not matters only while its photo is there
+    run("label", "--not", "Alice", target)
+    assert label_pictures(home) == [None]
+    # the crop is made if there is none
+    shutil.rmtree(cache_home / "crops-512")
+    run("label", "Alice", target)
+    assert label_pictures(home) == [Path(crop).read_bytes()]
+    run("rename", "Alice", "Bob")
+    assert label_pictures(home) == [Path(crop).read_bytes()]
+
+
+def test_scan_gives_labels_the_pictures_they_lack(
+    run: Run, shoot: Path, home: Path, cache_home: Path
+) -> None:
+    run("label", "Alice", f"{shoot / 'a.jpg'}#0", f"{shoot / 'b.jpg'}#1")
+    run("label", "Bob", f"{shoot / 'a.jpg'}#1")
+    run("label", "--not", "Bob", f"{shoot / 'c.jpg'}#0")
+    before = label_pictures(home)
+    assert [picture is None for picture in before] == [False, False, False, True]
+    with sqlite3.connect(home / "state.db") as state:
+        state.execute("UPDATE label SET picture = NULL")
+    shutil.rmtree(cache_home / "crops-512")
+    run("scan", shoot / "a.jpg")  # b is not in the set
+    assert label_pictures(home) == [before[0], None, before[2], None]
+    # without a picture, a photo that is gone keeps its record, which has the face
+    pictured, bare = (store.fingerprint(str(shoot / f"{name}.jpg")) for name in "ab")
+    (shoot / "a.jpg").unlink()
+    (shoot / "b.jpg").unlink()
+    assert run("scan", "--prune", shoot)["pruned"] == 1
+    assert store.load(store.cache(), bare) and not store.load(store.cache(), pictured)
+
+
+def test_a_photo_without_a_picture_can_be_labelled(
+    run: Run, photos: Path, home: Path
+) -> None:
+    path = put(photos / "a.jpg", faces=face(angle(0)))  # which cannot be decoded
+    run("label", "Alice", f"{path}#0")
+    assert label_pictures(home) == [None]
+    assert run("info", path)[0]["faces"][0]["labelled"]
+
+
+def test_the_face_in_the_middle_of_a_picture_counts() -> None:
+    cache, picture = store.cache(), b"picture"
+    assert faces.portrayed(cache, None) == faces.portrayed(cache, picture) == []
+
+    def show(*found: np.ndarray) -> list[float]:
+        rows = np.concatenate(found) if found else np.zeros(0, store.FACE)
+        store.save(cache, store.digest(io.BytesIO(picture)), "faces", rows)
+        return [float(found[0]) for found in faces.portrayed(cache, picture)]
+
+    beside, near = (0.5, 0.4, 0.7, 0.6), (0.43, 0.4, 0.63, 0.6)
+    middle = (0.41, 0.4, 0.61, 0.6)
+    assert show() == show(face([0.5], beside)) == []
+    assert show(face([0.5], beside), face([1], middle), face([0.25], near)) == [1]
 
 
 def test_state_does_not_depend_on_models(run: Run, shoot: Path, home: Path) -> None:
@@ -416,8 +519,8 @@ def test_state_does_not_depend_on_models(run: Run, shoot: Path, home: Path) -> N
     rows = sqlite3.connect(home / "state.db").execute("SELECT * FROM label").fetchall()
     fingerprint = store.fingerprint(str(shoot / "a.jpg"))
     assert rows == [
-        (fingerprint, 0, 0, 0.5, 1, "Alice", 0),
-        (fingerprint, 0.5, 0, 1, 1, "Bob", 1),
+        (fingerprint, 0, 0, 0.5, 1, "Alice", 0, label_pictures(home)[0]),
+        (fingerprint, 0.5, 0, 1, 1, "Bob", 1, None),
     ]
 
 

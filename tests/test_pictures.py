@@ -61,29 +61,29 @@ def test_crops_show_the_faces(run: Run, photos: Path, cache_home: Path) -> None:
     fingerprints = [store.fingerprint(str(path)) for path in (a, b, a)]
     boxes = ["5000-0-10000-10000", "0-0-5000-10000", "0-0-5000-10000"]
     assert files == [
-        str(cache_home / "crops" / f"{fingerprint}-{box}.jpg")
+        str(cache_home / "crops-512" / f"{fingerprint}-{box}.jpg")
         for fingerprint, box in zip(fingerprints, boxes, strict=True)
     ]
     # nothing is left of the names the files were written under
-    assert sorted(os.listdir(cache_home / "crops")) == sorted(
+    assert sorted(os.listdir(cache_home / "crops-512")) == sorted(
         Path(file).name for file in files if file
     )
     for file in files:
         assert file is not None
         with Image.open(file) as image:
-            assert (image.format, image.size) == ("JPEG", (256, 256))
+            assert (image.format, image.size) == ("JPEG", (512, 512))
     # The square is 1.5 times the longer side of the box, 288 pixels, around
-    # its centre: a pixel of the crop is 9/8 pixels of the photo.
+    # its centre: a pixel of the crop is 9/16 pixels of the photo.
     right, blue, left = files
-    assert shows(left, (128, 128), RED)  # the centre of the box
-    assert shows(left, (240, 128), GREEN)  # the neighbour, 190 pixels into the photo
-    for outside in ((4, 128), (128, 4), (128, 252), (4, 4)):
+    assert shows(left, (256, 256), RED)  # the centre of the box
+    assert shows(left, (480, 256), GREEN)  # the neighbour, 190 pixels into the photo
+    for outside in ((8, 256), (256, 8), (256, 504), (8, 8)):
         assert shows(left, outside, BLACK)
-    assert shows(right, (128, 128), GREEN)
-    assert shows(right, (4, 128), RED)
-    for outside in ((252, 128), (128, 4), (128, 252)):
+    assert shows(right, (256, 256), GREEN)
+    assert shows(right, (8, 256), RED)
+    for outside in ((504, 256), (256, 8), (256, 504)):
         assert shows(right, outside, BLACK)
-    assert shows(blue, (128, 128), BLUE)
+    assert shows(blue, (256, 256), BLUE)
 
 
 # window criterion 2
@@ -95,11 +95,11 @@ def test_crop_of_a_rotated_raw_file(run: Run, photos: Path) -> None:
     box = run("info", path)[0]["faces"][0]["box"]
     assert box == [0, 0, 0.5, 1]  # of the oriented image, 192 x 256
     (file,) = pictures.crops([f"{path}#0"])
-    # the square has a side of 384 pixels: a pixel of the crop is 1.5 of the photo
-    assert shows(file, (128, 85), RED)
-    assert shows(file, (128, 171), GREEN)
-    assert shows(file, (160, 85), RED)  # the other half of the oriented image
-    for outside in ((10, 128), (250, 128), (128, 10), (128, 250)):
+    # the square has a side of 384 pixels: a pixel of the crop is 0.75 of the photo
+    assert shows(file, (256, 170), RED)
+    assert shows(file, (256, 342), GREEN)
+    assert shows(file, (320, 170), RED)  # the other half of the oriented image
+    for outside in ((20, 256), (500, 256), (256, 20), (256, 500)):
         assert shows(file, outside, BLACK)
 
 
@@ -116,12 +116,12 @@ def test_crop_follows_the_box(run: Run, photos: Path) -> None:
     db.commit()
     (file,) = pictures.crops([f"{path}#0"])
     # the square has a side of 150 pixels and starts at (75, 45)
-    assert shows(file, (128, 128), RED)
-    for x, y in ((48, 99), (208, 99), (48, 157), (208, 157)):  # just inside the box
+    assert shows(file, (256, 256), RED)
+    for x, y in ((96, 198), (416, 198), (96, 314), (416, 314)):  # just inside the box
         assert shows(file, (x, y), RED)
-    for x, y in ((36, 128), (220, 128), (128, 87), (128, 169)):  # just outside it
+    for x, y in ((72, 256), (440, 256), (256, 174), (256, 338)):  # just outside it
         assert shows(file, (x, y), BLACK)
-    assert not shows(file, (4, 4), GREEN)  # (77, 47) of the photo
+    assert not shows(file, (8, 8), GREEN)  # (77, 47) of the photo
 
 
 # window criterion 3
@@ -131,7 +131,7 @@ def test_crops_are_made_once(
     a = jpeg(photos / "a.jpg", halves(RED, GREEN))
     b = jpeg(photos / "b.jpg", halves(GREEN, BLUE))
     run("scan", photos)
-    shutil.rmtree(cache_home / "crops")  # made by the scan
+    shutil.rmtree(cache_home / "crops-512")  # made by the scan
     faces = [f"{a}#0", f"{b}#1", f"{a}#1", f"{b}#0"]
     files = pictures.crops(faces)
     assert len(set(files)) == 4 and None not in files
@@ -145,7 +145,7 @@ def test_crops_are_made_once(
     assert pictures.crops(faces) == files
     assert stamps(files)[:2] == before[:2] and stamps(files)[3] == before[3]
     assert decoded[2:] == [str(a)]
-    assert len(os.listdir(cache_home / "crops")) == 4
+    assert len(os.listdir(cache_home / "crops-512")) == 4
 
 
 def test_scan_makes_the_crops(
@@ -154,14 +154,14 @@ def test_scan_makes_the_crops(
     a = jpeg(photos / "a.jpg", halves(RED, GREEN))
     b = jpeg(photos / "b.jpg", halves(BLUE, BLACK))
     run("scan", photos)
-    made = sorted(os.listdir(cache_home / "crops"))
+    made = sorted(os.listdir(cache_home / "crops-512"))
     files = pictures.crops([f"{a}#0", f"{a}#1", f"{b}#0"])
     assert decoded == [] and sorted(Path(file).name for file in files if file) == made
-    assert shows(files[0], (128, 128), RED) and shows(files[2], (128, 128), BLUE)
+    assert shows(files[0], (256, 256), RED) and shows(files[2], (256, 256), BLUE)
     # a rescan computes nothing and makes no crop
     os.remove(files[0])  # type: ignore[arg-type]
     run("scan", photos)
-    assert len(os.listdir(cache_home / "crops")) == 2
+    assert len(os.listdir(cache_home / "crops-512")) == 2
 
 
 def test_decoding_makes_the_crops_of_every_face(
@@ -169,10 +169,10 @@ def test_decoding_makes_the_crops_of_every_face(
 ) -> None:
     a = jpeg(photos / "a.jpg", halves(RED, GREEN))
     run("scan", photos)
-    shutil.rmtree(cache_home / "crops")
+    shutil.rmtree(cache_home / "crops-512")
     pictures.crops([f"{a}#0"])
     (second,) = pictures.crops([f"{a}#1"])
-    assert decoded == [str(a)] and shows(second, (128, 128), GREEN)
+    assert decoded == [str(a)] and shows(second, (256, 256), GREEN)
 
 
 def test_identical_copies_share_their_crops(run: Run, photos: Path) -> None:
@@ -180,7 +180,7 @@ def test_identical_copies_share_their_crops(run: Run, photos: Path) -> None:
     (photos / "copy.jpg").write_bytes(a.read_bytes())
     run("scan", photos)
     first, second = pictures.crops([f"{a}#0", f"{photos / 'copy.jpg'}#0"])
-    assert first == second and shows(first, (128, 128), RED)
+    assert first == second and shows(first, (256, 256), RED)
 
 
 # window criterion 5
@@ -216,7 +216,7 @@ def test_crops_that_cannot_be_made(
         True,
         False,
     ]
-    assert shows(files[1], (128, 128), RED) and shows(files[6], (128, 128), BLUE)
+    assert shows(files[1], (256, 256), RED) and shows(files[6], (256, 256), BLUE)
     # the reasons are logged
     log = capsys.readouterr().err
     for path in (broken, f"{a}#2", f"{unscanned}#0", "missing.jpg#0"):

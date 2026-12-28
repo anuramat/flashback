@@ -7,7 +7,7 @@ import sqlite3
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, BinaryIO, NamedTuple
 
 import numpy as np
 
@@ -62,12 +62,18 @@ def supported(path: str) -> bool:
 
 
 def fingerprint(path: str) -> str:
-    # This format is part of the store and MUST NOT change between versions.
-    size = os.path.getsize(path)
     with open(path, "rb") as file:
-        head = file.read(65536)
-        file.seek(max(size - 65536, 0))
-        tail = file.read()
+        return digest(file)
+
+
+def digest(file: BinaryIO) -> str:
+    """The fingerprint of an open file."""
+    # This format is part of the store and MUST NOT change between versions.
+    size = file.seek(0, os.SEEK_END)
+    file.seek(0)
+    head = file.read(65536)
+    file.seek(max(size - 65536, 0))
+    tail = file.read()
     return hashlib.blake2b(
         size.to_bytes(8, "little") + head + tail, digest_size=16
     ).hexdigest()
@@ -101,7 +107,7 @@ def state() -> sqlite3.Connection:
     return connect(
         "state.db",
         "CREATE TABLE IF NOT EXISTS label (fingerprint TEXT, x1 REAL, y1 REAL,"
-        " x2 REAL, y2 REAL, name TEXT, negative INTEGER)",
+        " x2 REAL, y2 REAL, name TEXT, negative INTEGER, picture BLOB)",
     )
 
 
@@ -126,6 +132,17 @@ def save(db: sqlite3.Connection, fingerprint: str, name: str, value: Any) -> Non
         "INSERT OR REPLACE INTO output VALUES (?, ?, ?, ?)",
         (fingerprint, name, PRODUCERS[name], payload),
     )
+
+
+def prune(kept: set[str]) -> int:
+    """Deletes the outputs of every other fingerprint; returns how many it had."""
+    db = cache()
+    stored = {key for (key,) in db.execute("SELECT DISTINCT fingerprint FROM output")}
+    gone = [(key,) for key in stored - kept]
+    with db:
+        db.executemany("DELETE FROM output WHERE fingerprint = ?", gone)
+    db.execute("VACUUM")
+    return len(gone)
 
 
 def records(args: list[str], *needs: str) -> tuple[list[Record], list[str]]:

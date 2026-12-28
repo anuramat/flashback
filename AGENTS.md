@@ -28,12 +28,14 @@ functions behind the commands directly.
 3. Model output is a cache: a pure function of the file's bytes and the
    producer that computed it. Deleting it loses compute time only.
 4. User state (face labels) lives in a separate store and does not
-   depend on any model or model version.
-5. `scan` is the only command that runs models on photos. Every other
-   command only reads stored output; `search` additionally runs the text
-   model on the query string. The window's face search runs the face
-   models on its query image through `query.likeness`, which is not a
-   command, and stores nothing.
+   depend on any model or model version, nor on the photos: a label
+   holds a picture of its face, so names outlive the labelled photo.
+5. `scan` is the only command that runs models on photos and on the
+   pictures of labels. Every other command only reads stored output;
+   `search` additionally runs the text model on the query string, and
+   `label` decodes a photo if the crop of the face is missing. The
+   window's face search runs the face models on its query image through
+   `query.likeness`, which is not a command, and stores nothing.
 6. Commands other than `scan` and `search` MUST NOT import PyTorch or
    any model library, and SHOULD answer for one photo in under 200 ms.
 7. The `flashback` package MUST NOT import the window's package or GTK.
@@ -51,7 +53,9 @@ functions behind the commands directly.
   other than the names of people as tags in darktable's library.
 - Duplicate detection, bracket and panorama detection, auto-culling.
 - Decoding RAW sensor data.
-- Merging two stores, garbage-collecting records of deleted photos.
+- Merging two stores.
+- Finding out which photos were deleted: paths are not stored, so
+  `scan --prune` has to be given all the photos there are.
 - Multiple users.
 
 ## Terms
@@ -115,5 +119,12 @@ its own in [docs/window.md](docs/window.md).
     photo, and no other tag below `flashback|`. Every other row of
     darktable's databases is unchanged, and running it again changes
     no row at all.
-12. `search` ranks a photo matching the query above unrelated photos
+12. After the labelled photo of a person is deleted, `people` still
+    names that person's other faces: before and after a scan, with or
+    without `--prune`, and once a scan has run a new face model.
+13. `scan --prune` deletes the outputs, crops and previews of the photos
+    that are not in the set, and nothing of those that were moved,
+    renamed or have a copy left. It deletes nothing if a `PATH` has no
+    photo or a photo cannot be read.
+14. `search` ranks a photo matching the query above unrelated photos
     (slow test, real model).

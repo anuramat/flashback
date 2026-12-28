@@ -29,6 +29,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = command("scan", "compute every missing output")
     p.add_argument("--device")
+    p.add_argument(
+        "--prune",
+        action="store_true",
+        help="then forget every other photo: the set is all the photos there are",
+    )
     paths(p)
 
     p = command("info", "print everything stored for each photo")

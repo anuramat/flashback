@@ -21,13 +21,14 @@ from conftest import (
     imported,
     jpeg,
     jpeg_bytes,
+    label_pictures,
     raw,
     snapshot,
     texture,
 )
 from PIL import Image, ImageFilter
 
-from flashback import cli, models, scan, store
+from flashback import cli, models, pictures, scan, store
 
 WHITE = (255, 255, 255)
 
@@ -42,6 +43,12 @@ def shoot(photos: Path, count: int = 3) -> list[Path]:
         )
         for i in range(count)
     ]
+
+
+def stored(home: Path) -> set[str]:
+    """The fingerprints that have outputs."""
+    rows = sqlite3.connect(home / "cache.db").execute("SELECT fingerprint FROM output")
+    return {fingerprint for (fingerprint,) in rows}
 
 
 @pytest.fixture
@@ -143,6 +150,7 @@ def test_scan_summary(run: Run, photos: Path) -> None:
         "current": 0,
         "failed": 1,
         "failed_paths": [str(photos / "broken.jpg")],
+        "pruned": 0,
     }
     # the failed photo stored nothing
     assert run("info", photos / "broken.jpg")[0].keys() == {"path", "fingerprint"}
@@ -201,6 +209,7 @@ def test_second_scan_computes_nothing(
         "current": 3,
         "failed": 0,
         "failed_paths": [],
+        "pruned": 0,
     }
     assert computed == []
 
@@ -215,6 +224,7 @@ def test_identical_copies_share_a_record(
         "current": 1,
         "failed": 0,
         "failed_paths": [],
+        "pruned": 0,
     }
     first, second = run("info", photos)
     assert first | {"path": ""} == second | {"path": ""}
@@ -242,6 +252,102 @@ def test_moved_files_keep_their_records(
     )
 
 
+# acceptance criterion 13
+def test_prune_forgets_only_photos_that_are_gone(
+    run: Run, photos: Path, tmp_path: Path, home: Path, cache_home: Path
+) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    copied, moved, deleted = shoot(photos)
+    shutil.copy(copied, other / "copy.jpg")
+    run("scan", photos, other)
+    run("label", "Alice", f"{deleted}#0")
+    pictures.preview(str(moved))
+    pictures.preview(str(deleted))
+    keys = [store.fingerprint(str(path)) for path in (copied, moved, deleted)]
+    before = run("info", moved)
+    assert before[0]["faces"][0]["name"] == "Alice"
+    copied.unlink()
+    (photos / "sub").mkdir()
+    moved = moved.rename(photos / "sub" / "renamed.jpg")
+    data = deleted.read_bytes()
+    deleted.unlink()
+    summary = {"computed": 0, "current": 2, "failed": 0, "failed_paths": []}
+    # without the flag, nothing is forgotten
+    assert run("scan", photos, other) == summary | {"pruned": 0}
+    assert set(keys) < stored(home)
+    assert run("scan", "--prune", photos, other) == summary | {"pruned": 1}
+    picture = store.digest(io.BytesIO(label_pictures(home)[0]))
+    assert stored(home) == {*keys[:2], picture}
+    assert {
+        (file.parent.name, file.name[:32]) for file in cache_home.glob("*/*.jpg")
+    } == {("crops-512", keys[0]), ("crops-512", keys[1]), ("previews", keys[1])}
+    # what is left of the others is as it was, the names included
+    assert [record | {"path": ""} for record in run("info", moved)] == [
+        record | {"path": ""} for record in before
+    ]
+    assert run("scan", "--prune", photos, other) == summary | {"pruned": 0}
+    # a photo that comes back has its label
+    deleted.write_bytes(data)
+    assert run("scan", photos)["computed"] == 1
+    (face, _) = run("info", deleted)[0]["faces"]
+    assert (face["name"], face["labelled"]) == ("Alice", True)
+    # the picture of a label that is gone is forgotten as well
+    run("unlabel", f"{deleted}#0")
+    assert run("scan", "--prune", photos, other)["pruned"] == 1
+    assert stored(home) == set(keys)
+
+
+@pytest.mark.parametrize("missing", ["empty", "notes.txt"])
+def test_prune_needs_photos_under_every_path(
+    run: Run,
+    photos: Path,
+    tmp_path: Path,
+    home: Path,
+    cache_home: Path,
+    computed: list[str],
+    missing: str,
+) -> None:
+    run("scan", *shoot(photos))
+    jpeg(photos / "new.jpg")
+    (tmp_path / "empty").mkdir()
+    (tmp_path / "notes.txt").write_text("not a photo")
+    before = stored(home), sorted(cache_home.rglob("*"))
+    computed.clear()
+    with pytest.raises(LookupError, match=f"no photos in .*{missing}"):
+        run("scan", "--prune", photos, tmp_path / missing)
+    assert (stored(home), sorted(cache_home.rglob("*"))) == before
+    assert computed == []  # it is told before the scan
+    assert run("scan", photos, tmp_path / missing)["computed"] == 1
+
+
+def test_prune_needs_every_photo_to_be_readable(
+    run: Run, photos: Path, home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kept, broken, gone = shoot(photos)
+    run("scan", photos)
+    before = stored(home)
+    listed = "\n".join(map(str, (kept, broken, gone)))
+    gone.unlink()
+    # listed, and yet not there: is it deleted, or its drive not mounted?
+    with pytest.raises(FileNotFoundError):
+        run("scan", "--prune", "-", stdin=listed)
+    assert stored(home) == before
+    # one that is there and fails keeps its record
+    monkeypatch.setitem(store.PRODUCERS, "focus", "laplacian-tiles@2")
+    focus = scan.PRODUCE["focus"]
+
+    def fails_on_one(photo: scan.Photo) -> float:
+        if photo.path == str(broken):
+            raise ValueError("broken")
+        return focus(photo)
+
+    monkeypatch.setitem(scan.PRODUCE, "focus", fails_on_one)
+    summary = run("scan", "--prune", photos, status=1)
+    assert (summary["failed_paths"], summary["pruned"]) == ([str(broken)], 1)
+    assert stored(home) == {store.fingerprint(str(path)) for path in (kept, broken)}
+
+
 # acceptance criterion 3
 def test_photo_directory_is_left_unchanged(
     run: Run, photos: Path, config: Path
@@ -266,6 +372,7 @@ def test_photo_directory_is_left_unchanged(
     run("rename", "Alice", "Bob")
     run("unlabel", f"{paths[0]}#0")
     assert run("darktable")["tagged"] == {}
+    assert run("scan", "--prune", photos)["current"] == 4
     assert snapshot(photos) == before
 
 

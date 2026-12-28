@@ -10,11 +10,11 @@ import insightface
 import numpy as np
 import onnxruntime
 import pytest
-from conftest import BLUE, GREEN, RED, Run, jpeg
+from conftest import BLUE, GREEN, RED, Run, jpeg, label_pictures
 from PIL import Image
 
-from flashback import models
-from flashback.query import likeness
+from flashback import faces, models, store
+from flashback.query import likeness, similarity
 
 pytestmark = pytest.mark.slow
 
@@ -65,7 +65,7 @@ def test_threads_share_the_face_models(
     assert all(np.array_equal(first, other) for other in rest)
 
 
-# acceptance criterion 12
+# acceptance criterion 14
 def test_search_ranks_the_matching_photo_first(run: Run, photos: Path) -> None:
     for name, colour in (("red", RED), ("green", GREEN), ("blue", BLUE)):
         jpeg(photos / f"{name}.jpg", Image.new("RGB", (384, 384), colour))
@@ -120,6 +120,19 @@ def test_faces_of_real_people(run: Run, photos: Path) -> None:
     (other,) = (f for f in alice["faces"] if not f["labelled"])
     run("label", "--not", "Alice", f"{other['path']}#{other['face']}")
     assert len(run("people", photos)["named"][0]["faces"]) == 1
+
+
+def test_faces_on_the_pictures_of_labels(run: Run, photos: Path, home: Path) -> None:
+    full = jpeg(photos / "full.jpg", Image.open(GROUP))
+    run("scan", "--device", "cpu", photos)
+    stored = store.load(store.cache(), store.fingerprint(str(full)))["faces"]
+    assert len(stored) == 6
+    for index in range(6):
+        run("label", f"Person {index}", f"{full}#{index}")
+    run("scan", "--device", "cpu", photos)
+    for face, picture in zip(stored, label_pictures(home), strict=True):
+        (embedding,) = faces.portrayed(store.cache(), picture)
+        assert similarity(face["embedding"], embedding) > 0.9
 
 
 def test_likeness_of_real_people(run: Run, photos: Path, tmp_path: Path) -> None:
