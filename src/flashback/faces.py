@@ -128,11 +128,18 @@ def iou(a: Sequence[float], b: Sequence[float]) -> float:
 
 
 def locate(cache: sqlite3.Connection, face: str) -> tuple[str, list[float]]:
-    """The fingerprint and box of a face written PATH#INDEX."""
+    """The fingerprint and box of a face, written PATH#INDEX or as by `unplaced`."""
     path, _, index = face.rpartition("#")
+    if "," in index:
+        return path, [float(side) for side in index.split(",")]
     fingerprint = store.fingerprint(path)
     found = store.load(cache, fingerprint)["faces"]
     return fingerprint, found[int(index)]["box"].tolist()
+
+
+def unplaced(fingerprint: str, box: Sequence[float]) -> str:
+    """A labelled face, written without a path: its photo may be gone."""
+    return f"{fingerprint}#{','.join(map(str, box))}"
 
 
 def check_name(name: str) -> None:

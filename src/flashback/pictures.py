@@ -17,6 +17,7 @@ from exiftool import ExifToolHelper
 from PIL import Image
 
 from flashback import store
+from flashback.faces import locate
 
 TAGS = [
     "-FileType",
@@ -95,11 +96,17 @@ class Photo:
         return image if orientation is None else image.transpose(orientation)
 
 
-def write(image: Image.Image, file: Path) -> None:
+def encoded(image: Image.Image) -> bytes:
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=90)
+    return buffer.getvalue()
+
+
+def write(picture: bytes, file: Path) -> None:
     """Under another name first, so that a file under its final name is complete."""
     file.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=file.parent, delete=False) as partial:
-        image.save(partial, "JPEG", quality=90)
+        partial.write(picture)
     os.replace(partial.name, file)
 
 
@@ -129,11 +136,21 @@ def save_crops(image: Image.Image, fingerprint: str, boxes: list[list[float]]) -
     """Makes the crops of the faces of a photo that are missing."""
     for box in boxes:
         if not (file := crop_file(fingerprint, box)).exists():
-            write(crop(image, box), file)
+            write(encoded(crop(image, box)), file)
+
+
+def label_picture(fingerprint: str, box: list[float]) -> bytes:
+    """The picture that the label of a face holds."""
+    found = store.state().execute(
+        "SELECT picture FROM label WHERE fingerprint = ?"
+        " AND (x1, y1, x2, y2) = (?, ?, ?, ?) AND picture IS NOT NULL",
+        (fingerprint, *box),
+    )
+    return next(found)[0]
 
 
 def crops(faces: list[str]) -> list[str | None]:
-    """A picture of each face, written PATH#INDEX: its file, or None if it has none.
+    """A picture of each face, as `locate` takes it: its file, or None if it has none.
 
     Decoding a photo makes the crops of all its faces.
     """
@@ -141,18 +158,20 @@ def crops(faces: list[str]) -> list[str | None]:
     files: list[Path | None] = []
     missing = {}  # path -> fingerprint and boxes of a photo with crops to make
     for face in faces:
-        path, _, index = face.rpartition("#")
+        path = face.rpartition("#")[0]
         try:
-            fingerprint = store.fingerprint(path)
-            boxes = store.load(cache, fingerprint)["faces"]["box"].tolist()
-            file = crop_file(fingerprint, boxes[int(index)])
+            fingerprint, box = locate(cache, face)
+            file = crop_file(fingerprint, box)
+            if not file.exists() and path == fingerprint:  # its photo may be gone
+                write(label_picture(fingerprint, box), file)
+            elif not file.exists():
+                boxes = store.load(cache, fingerprint)["faces"]["box"].tolist()
+                missing[path] = fingerprint, boxes
         except Exception as error:
             print(f"{face}: {error!r}", file=sys.stderr)
             files.append(None)
             continue
         files.append(file)
-        if not file.exists():
-            missing[path] = fingerprint, boxes
     for path, (fingerprint, boxes) in missing.items():  # each photo is decoded once
         try:
             save_crops(Photo(path).image, fingerprint, boxes)
@@ -167,7 +186,7 @@ def preview(path: str) -> str:
     if not file.exists():
         image = Photo(path).image
         image.thumbnail((PREVIEW_SIDE, PREVIEW_SIDE))
-        write(image, file)
+        write(encoded(image), file)
     return str(file)
 
 

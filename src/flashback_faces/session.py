@@ -15,17 +15,18 @@ BATCH = 4  # faces per crops call: few, so that crops show as they are made
 
 
 # what the grid shows of a person
-ALL, CONFIRMED, SUGGESTED, REJECTED = FILTERS = (
+ALL, CONFIRMED, SUGGESTED, REJECTED, ELSEWHERE = FILTERS = (
     "All",  # the suggested and the confirmed
     "Confirmed",
     "Suggested",
     "Rejected",
+    "Elsewhere",  # confirmed, on photos that are gone or not in the set
 )
 
 
 class Face(NamedTuple):
-    id: str  # PATH#INDEX
-    path: str
+    id: str  # as `flashback.faces.locate` takes it
+    path: str  # empty: its photo is gone or not in the set
     box: list[float]
     name: str | None  # None: in a group
     labelled: bool  # the name comes from a label on the face, not from a likeness
@@ -44,7 +45,8 @@ class Face(NamedTuple):
         if self.similarity is not None:
             name += f", similarity {self.similarity:.2f}"
         rejected = "not " + ", ".join(self.rejected) if self.rejected else ""
-        return "\n".join(filter(None, (name, rejected, self.path)))
+        path = self.path or "Its photo is deleted, or not among these"
+        return "\n".join(filter(None, (name, rejected, path)))
 
 
 class Row(NamedTuple):
@@ -53,6 +55,7 @@ class Row(NamedTuple):
     # the most similar of them first
     faces: list[Face]
     rejected: list[Face]  # labelled as not being the person
+    elsewhere: list[Face]  # labelled as being the person, on no photo of the set
     likeness: float | None = None  # of its most alike face, during a face search
 
     @property
@@ -71,7 +74,8 @@ class Row(NamedTuple):
     def face(self) -> Face | None:
         """The face the sidebar shows; none of a person without a face in the set."""
         confirmed = [face for face in self.faces if face.labelled]
-        return next(iter(confirmed or self.faces or self.rejected), None)
+        shown = confirmed or self.faces or self.rejected or self.elsewhere
+        return next(iter(shown), None)
 
     def shown(self, filter: str) -> list[Face]:
         """The faces the grid shows; those of a group are all of one kind."""
@@ -79,6 +83,8 @@ class Row(NamedTuple):
             return self.faces
         if filter == REJECTED:
             return self.rejected
+        if filter == ELSEWHERE:
+            return self.elsewhere
         return [face for face in self.faces if face.labelled == (filter == CONFIRMED)]
 
 
@@ -99,8 +105,8 @@ class Outcome(NamedTuple):
 
     action: Action
     value: Any  # of the call
-    # people and label_counts, if refreshed
-    listing: tuple[dict[str, Any], dict[str, int]] | None
+    # what query.listing returns, if refreshed
+    listing: tuple[dict[str, Any], dict[str, int], dict[str, list[str]]] | None
     error: str  # of the call or else of the refresh, if one failed
 
 
@@ -112,6 +118,7 @@ def rows(
     listing: dict[str, Any],
     names: Iterable[str] = (),
     likeness: dict[str, float] | None = None,
+    elsewhere: dict[str, list[str]] | None = None,
 ) -> list[Row]:
     """The people of a listing, its groups, then the other names, without a face in it.
 
@@ -136,6 +143,10 @@ def rows(
         for name, entries, _ in found
         for entry in entries
     }
+    others = {  # name -> its faces that the listing lacks
+        name: [Face(face, "", [], name, True, None, []) for face in labelled]
+        for name, labelled in (elsewhere or {}).items()
+    }
     shown = [
         Row(
             name,
@@ -144,11 +155,14 @@ def rows(
                 key=lambda face: (face.labelled, -(face.similarity or 0)),
             ),
             [faces[identity(entry)] for entry in rejected],
+            others.get(name, []),
         )
         for name, entries, rejected in found
     ]
     listed = people(shown)
-    shown += [Row(name, [], []) for name in names if name not in listed]
+    shown += [
+        Row(name, [], [], others.get(name, [])) for name in names if name not in listed
+    ]
     if not likeness:
         return shown
 
@@ -176,7 +190,7 @@ def perform(paths: list[str], action: Action) -> Outcome:
     value, error = attempt(action.call) if action.call else (None, "")
     listing = None
     if action.refresh or error:
-        listing, failure = attempt(lambda: (query.people(paths), query.label_counts()))
+        listing, failure = attempt(partial(query.listing, paths))
         error = error or failure
     return Outcome(action, value, listing, error)
 
@@ -210,6 +224,8 @@ class Session:
         # the last result of people
         self.listing: dict[str, Any] = {"named": [], "unnamed": [], "unscanned": []}
         self.counts: dict[str, int] = {}  # name -> how many labels it has, anywhere
+        # name -> its labelled faces on no photo of the set
+        self.elsewhere: dict[str, list[str]] = {}
         self.rows: list[Row] = []
         self.unscanned = 0
         self.error = ""  # of the last action, if it failed
@@ -320,8 +336,10 @@ class Session:
         call = dict if image is None else partial(query.likeness, image, self.paths)
         return Action(call, refresh=False, search=True)
 
-    def view(self, face: Face) -> Action:
-        """The file to show the photo of a face from."""
+    def view(self, face: Face) -> Action | None:
+        """The file to show the photo of a face from, if its photo is in the set."""
+        if not face.path:
+            return None
         return Action(partial(pictures.preview, face.path), refresh=False)
 
     def start(self, action: Action) -> Callable[[], Outcome]:
@@ -339,10 +357,11 @@ class Session:
         if outcome.action.search:
             self.likeness = outcome.value or {}
         if outcome.listing:
-            self.listing, self.counts = outcome.listing
+            self.listing, self.counts, self.elsewhere = outcome.listing
         elif not outcome.action.search:
             return False
-        new, old = rows(self.listing, self.counts, self.likeness), self.row
+        new = rows(self.listing, self.counts, self.likeness, self.elsewhere)
+        old = self.row
         if outcome.action.search:
             position = 0
         elif old and old.name is None:

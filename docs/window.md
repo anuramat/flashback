@@ -34,8 +34,8 @@ unchanged. `-` is not accepted.
 - Undo.
 - Hiding faces that will never be named, such as strangers.
 - Drawing or editing face boxes.
-- Showing labels that match no face of the set, other than by the name
-  they are about.
+- Showing labels on photos of the set that match no face there, and
+  rejections on other photos, other than by the name they are about.
 - Browsing, filtering or exporting photos by person.
 
 ## Terms
@@ -49,6 +49,10 @@ unchanged. `-` is not accepted.
   false.
 - **rejected face**: a face of a person's `rejected`: one labelled as
   not being that person. It is also a face of the row it resolves to.
+- **face elsewhere**: a face labelled as being a person, on a photo that
+  is not in the set, not scanned, or deleted. The store cannot tell
+  these apart: it holds no paths. With the whole library open, it is a
+  face on a deleted photo.
 - **likeness**: the cosine similarity of a face to the face searched
   for; of a row, the highest likeness of its faces.
 
@@ -66,8 +70,14 @@ rename(old, new)
 delete(name)
 ```
 
-A face is written `PATH#INDEX` here as well. Four more functions are
+A face is written `PATH#INDEX` here as well. A face elsewhere has no
+path and is written `FINGERPRINT#X1,Y1,X2,Y2`, after its label; `label`,
+`unlabel` and `crops` take it like any other. Five more functions are
 there for the window only; they are not commands.
+
+**`query.listing(paths)`** returns what `people(paths)` does, what
+`label_counts()` does, and the faces elsewhere, as a mapping from name
+to faces, in one pass over the photos.
 
 **`query.label_counts()`** returns the number of labels of every name
 that has one, positive or negative, in any photo, as a mapping in the
@@ -98,6 +108,7 @@ files, one per face in order.
   `FINGERPRINT-X1-Y1-X2-Y2.jpg`, the box fractions multiplied by 10000
   and rounded. A crop is therefore never stale. The directory is safe
   to delete.
+- The crop of a face elsewhere is the picture that its label holds.
 - A file that exists is not made again. A file is written under another
   name and renamed, so a file under its final name is complete.
 - A photo is decoded at most once per call, and decoding it makes the
@@ -105,7 +116,8 @@ files, one per face in order.
 - `scan` makes the crops of a photo when it computes its `faces`; a
   call finds them made unless they were deleted or the photo was
   scanned before scans made them.
-- An entry is `None` when the crop cannot be made: the photo has no
+- An entry is `None` when the crop cannot be made: the label of a face
+  elsewhere has no picture, the photo has no
   current `faces` output, the index does not exist, or the photo cannot
   be decoded. The reason is logged and the other crops are still made.
 
@@ -126,7 +138,7 @@ that neither function imports PyTorch; `scan` decodes through it.
 ### Listing
 
 On start, after every action, and on `F5`, the window calls
-`people(paths)` and `label_counts()` and shows what they return.
+`listing(paths)` and shows what it returns.
 
 ### Layout
 
@@ -135,17 +147,19 @@ On start, after every action, and on `F5`, the window calls
   face in the set, by name. A person's row shows the name, the number
   of `faces`, of the suggested and of the rejected among them if there
   are any, and the crop of the first labelled face, else of the first
-  face, else of the first rejected face, else none. A group's row shows
+  face, else of the first rejected face, else of the first face
+  elsewhere, else none. A group's row shows
   the number of faces and the crop of the first face. During a face
   search every row with a face also shows its likeness. On start the
   first row is selected.
 - **Name entry**, above the grid. It holds the person's name, or is
   empty for a group. It completes from the names of `label_counts()`.
   When a group is shown, it has the keyboard focus.
-- **Filter**, under the name entry: one of All, Confirmed, Suggested
-  and Rejected, All on start. It says which faces of a person the grid
-  shows: the suggested and the labelled, the labelled, the suggested,
-  or the rejected. It stays as rows are chosen, and does not apply to
+- **Filter**, under the name entry: one of All, Confirmed, Suggested,
+  Rejected and Elsewhere, All on start. It says which faces of a person
+  the grid shows: the suggested and the labelled, the labelled, the
+  suggested, the rejected, or those elsewhere, which All leaves out. It
+  stays as rows are chosen, and does not apply to
   groups.
 - **Grid.** The faces of the selected row that the filter lets through,
   as crops. For a person: suggested faces first, the most similar
@@ -153,7 +167,8 @@ On start, after every action, and on `F5`, the window calls
   green frame. Rejected faces and those of a group are in the order
   given. Hovering over a crop shows what else is known of the face: its
   name, with a question mark and the similarity if it is suggested, the
-  names it is labelled as not being, and its path.
+  names it is labelled as not being, and its path, or that its photo is
+  deleted or not among these.
 - **Progress bar**, under the filter. It moves while an action, a
   face search, a refresh or a preview runs, and is empty otherwise.
 - **Status line.** "N photos are not scanned" when `unscanned` is not
@@ -237,7 +252,8 @@ removed; `PERSON` is the name of the selected row.
 
 Activating a face (double click, or `Enter` in the grid) selects it
 and shows its photo in place of the grid: the file from
-`preview(path)`, scaled to fit, with the path shown.
+`preview(path)`, scaled to fit, with the path shown. A face elsewhere is
+only selected.
 
 - Every face of the photo that the listing has is outlined, the
   selected ones more boldly, with its name under the box: `Alice` if it
@@ -359,8 +375,8 @@ hand.
     until the refresh is done, then that there are none; nothing after
     a refresh that failed.
 20. Each filter shows its faces of a person: the suggested and the
-    labelled, the labelled, the suggested, or those labelled as not
-    being that person; all the faces of a group. Choosing one clears
+    labelled, the labelled, the suggested, those labelled as not being
+    that person, or those elsewhere; all the faces of a group. Choosing one clears
     the selection, and the actions act on the faces it shows.
 21. A person whose faces in the set are all rejected has a row, and so
     has a person with labels and no face in the set, after the groups.
@@ -373,6 +389,10 @@ hand.
     neither GTK nor a model library and ends when the window's end of
     the connection closes. Once it has died, an action fails with an
     error and leaves the rows as they were.
+24. After a labelled photo is deleted, and forgotten by `scan --prune`,
+    its faces are among those elsewhere of the people they are labelled
+    as, with the pictures of the labels as crops. They can be selected,
+    named and forgotten there; one that is forgotten names nobody.
 
 ## Known limitations
 
@@ -391,9 +411,9 @@ hand.
   second time.
 - A suggested face shows its similarity, but not the labelled face it
   comes from.
-- Labels on photos outside the paths given are not shown; only Rename
-  and Delete person reach them. Neither are labels that match no face,
-  as after a change of the face model.
+- Rejections on photos outside the paths given are not shown, nor are
+  labels that match no face of their photo, as after a change of the
+  face model; only Rename and Delete person reach them.
 - Assigning a name drops the face's rejections: once the name is
   removed, the face may be suggested the rejected names again.
 - The first face search of a window takes 3 to 7 s longer than the

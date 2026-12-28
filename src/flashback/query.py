@@ -187,7 +187,10 @@ def similar(
 
 
 def people(paths: list[str]) -> dict[str, Any]:
-    scanned, unscanned = store.records(paths, "faces")
+    return resolved_people(*store.records(paths, "faces"))
+
+
+def resolved_people(scanned: list[Record], unscanned: list[str]) -> dict[str, Any]:
     names = faces.Names()
     named, refused = defaultdict(list), defaultdict(list)  # name -> faces
     unnamed, embeddings = [], []
@@ -223,6 +226,26 @@ def people(paths: list[str]) -> dict[str, Any]:
         ],
         "unscanned": unscanned,
     }
+
+
+def listing(
+    paths: list[str],
+) -> tuple[dict[str, Any], dict[str, int], dict[str, list[str]]]:
+    """What people prints, label_counts, and the labelled faces of every other photo.
+
+    The latter are by name: those on photos that are gone, not in the set or not
+    scanned.
+    """
+    scanned, unscanned = store.records(paths, "faces")
+    here = {record.fingerprint for record in scanned}
+    elsewhere = defaultdict(list)
+    for name, fingerprint, *box in store.state().execute(
+        "SELECT name, fingerprint, x1, y1, x2, y2 FROM label WHERE NOT negative"
+        " ORDER BY rowid"
+    ):
+        if fingerprint not in here:
+            elsewhere[name].append(faces.unplaced(fingerprint, box))
+    return resolved_people(scanned, unscanned), label_counts(), dict(elsewhere)
 
 
 def label_counts() -> dict[str, int]:

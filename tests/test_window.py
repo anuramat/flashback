@@ -28,12 +28,14 @@ from conftest import (
     snapshot,
     texture,
 )
+from PIL import Image
 
-from flashback import pictures, query
+from flashback import faces, pictures, query, store
 from flashback_faces import session as sessions
 from flashback_faces.session import (
     ALL,
     CONFIRMED,
+    ELSEWHERE,
     REJECTED,
     SUGGESTED,
     Action,
@@ -83,6 +85,11 @@ def shown(session: Session) -> list[tuple[str | None, list[tuple[str, bool]]]]:
 def ids(session: Session) -> list[str]:
     """The faces of the grid."""
     return [Path(face.id).name for face in session.shown]
+
+
+def unplaced(path: Path, index: int) -> str:
+    """The face of a label as the window has it when its photo is not in the set."""
+    return faces.unplaced(*faces.locate(store.cache(), f"{path}#{index}"))
 
 
 def choose(session: Session, name: str | None, *faces: str) -> None:
@@ -183,7 +190,7 @@ def test_notice(photos: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     perform = session.start(Action())  # F5
     assert session.notice == "Loading faces..."
     # a listing that failed does not tell whether there are faces
-    monkeypatch.setattr(query, "people", lambda paths: 1 / 0)
+    monkeypatch.setattr(query, "listing", lambda paths: 1 / 0)
     session.show(perform())
     assert session.notice == "" and "ZeroDivisionError" in session.status
 
@@ -451,7 +458,7 @@ def test_failing_refresh(shoot: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         raise OSError("no store")
 
     with monkeypatch.context() as patched:
-        patched.setattr(query, "people", fail)
+        patched.setattr(query, "listing", fail)
         outcome = do(session, Action())
         assert outcome.listing is None
         # the window keeps what it showed
@@ -499,7 +506,7 @@ def test_filters(shoot: Path) -> None:
     session = opened(shoot)
     assert session.rows[0].caption == "Alice\n2 faces, 1 suggested\n1 rejected"
     assert session.filter == ALL and ids(session) == ["c.jpg#0", "a.jpg#0"]
-    for chosen, faces in (
+    for chosen, expected in (
         (CONFIRMED, ["a.jpg#0"]),
         (SUGGESTED, ["c.jpg#0"]),
         (REJECTED, ["b.jpg#1"]),  # only what is labelled as not being her
@@ -508,7 +515,7 @@ def test_filters(shoot: Path) -> None:
         session.select([0])
         session.sift(chosen)
         # another filter, and nothing is selected
-        assert ids(session) == faces and session.selected == []
+        assert ids(session) == expected and session.selected == []
     # a group shows its faces whatever the filter, and the filter stays
     session.sift(REJECTED)
     choose(session, None, "b.jpg#1")
@@ -568,7 +575,7 @@ def test_people_without_a_face_in_the_set(shoot: Path) -> None:
         "c.jpg#0",
         "c.jpg#1",
         "c.jpg#1",
-        None,
+        unplaced(shoot / "b.jpg", 0),  # there is no other
     ]
     choose(session, "Bob")
     assert ids(session) == [] and session.wanted([]) != []
@@ -593,6 +600,68 @@ def test_people_without_a_face_in_the_set(shoot: Path) -> None:
     assert action is not None and "removes 3 labels" in action.question
     do(session, action)
     assert shown(session) == [("Alice", [("c.jpg#0", False)]), (None, BLUE_GROUP)]
+
+
+# window criterion 24
+def test_labelled_faces_on_other_photos(
+    run: Run, shoot: Path, tmp_path: Path, cache_home: Path
+) -> None:
+    query.label("Alice", [f"{shoot / name}" for name in ("a.jpg#0", "b.jpg#1")])
+    query.label("Alice", [f"{shoot / 'c.jpg'}#0"], negative=True)
+    query.label("Bob", [f"{shoot / 'a.jpg'}#1"])
+    red, green = unplaced(shoot / "a.jpg", 0), unplaced(shoot / "a.jpg", 1)
+    session = opened(shoot)
+    session.sift(ELSEWHERE)
+    assert ids(session) == []  # every photo is in the set
+    # one photo is deleted, and forgotten with its crops; another is elsewhere
+    (shoot / "a.jpg").unlink()
+    (tmp_path / "other").mkdir()
+    (shoot / "c.jpg").rename(tmp_path / "other" / "c.jpg")
+    run("scan", "--prune", shoot, tmp_path / "other")
+    do(session, Action())
+    assert [row.name for row in session.rows] == ["Alice", "Bob"]
+    # the filter stays; who a face is not is not shown, as before
+    assert session.filter == ELSEWHERE and ids(session) == [red]
+    session.sift(ALL)
+    assert ids(session) == ["b.jpg#1"]
+    # its crop is the picture of the label
+    session.sift(ELSEWHERE)
+    assert session.wanted([])[0] == red
+    session.crops |= sessions.crops([red, green])
+    before = [Path(session.crops[face] or "") for face in (red, green)]
+    assert {file.parent for file in before} == {cache_home / "crops-512"}
+    colours = [np.asarray(Image.open(file))[256, 256] for file in before]
+    assert np.allclose(colours, [RED, GREEN], atol=48)
+    # it has no photo to open
+    assert session.view(session.shown[0]) is None
+    assert session.shown[0].details == "Alice\nIts photo is deleted, or not among these"
+    # it can get another name, and keeps its picture
+    data = before[0].read_bytes()
+    before[0].unlink()
+    every(session)
+    do(session, session.enter("Bob"))
+    assert session.row == session.rows[0] and ids(session) == []
+    choose(session, "Bob", red, green)
+    assert Path(sessions.crops([red])[red] or "").read_bytes() == data
+    # and be forgotten: it names nobody any more
+    assert shown(session)[1] == ("Bob", [("b.jpg#0", False)])
+    choose(session, "Bob", green)
+    do(session, session.forget())
+    assert session.counts == {"Alice": 2, "Bob": 1}
+    assert [row.name for row in session.rows] == ["Alice", None, "Bob"]
+    # it is a face of its own photo again, should that come back
+    choose(session, "Bob", red)
+    do(session, session.decide(True))
+    assert session.rows[-1].elsewhere == [] and session.counts["Bob"] == 1
+
+
+def test_a_labelled_face_without_a_picture(photos: Path, tmp_path: Path) -> None:
+    path = put(photos / "a.jpg", faces=face(angle(0)))
+    query.label("Alice", [f"{path}#0"])
+    session = opened(tmp_path / "home")  # a set without photos
+    session.sift(ELSEWHERE)
+    (label,) = ids(session)
+    assert label == unplaced(path, 0) and sessions.crops([label]) == {label: None}
 
 
 # window criterion 22
@@ -951,6 +1020,7 @@ def test_calls_are_made_in_another_process(shoot: Path) -> None:
     assert session.show(outcome) and outcome.error == ""
     assert shown(session) == shown(opened(shoot))
     action = session.view(session.rows[0].faces[0])
+    assert action is not None
     outcome = sessions.relay(ours, action, session.start(action))
     assert not session.show(outcome) and session.running == 0
     assert Path(outcome.value).parent.name == "previews"

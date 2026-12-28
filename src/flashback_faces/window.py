@@ -406,7 +406,8 @@ class Window(Gtk.ApplicationWindow):
     def view(self, _grid: Gtk.GridView, position: int) -> None:
         self.faces.select_item(position, True)  # it is the one that stands out
         face = self.session.shown[position]
-        self.start(self.session.view(face), partial(self.show_photo, face))
+        if action := self.session.view(face):
+            self.start(action, partial(self.show_photo, face))
 
     def show_photo(self, face: Face, file: str) -> None:
         self.shot, self.pictured = face.path, self.session.on(face.path)
