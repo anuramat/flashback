@@ -12,7 +12,14 @@ from typing import Any
 import numpy as np
 
 from flashback import faces, store
-from flashback.faces import check_name, labels, locate, remove_labels
+from flashback.faces import (
+    check_name,
+    labels,
+    locate,
+    remove_labels,
+    stamp,
+    stamp_person,
+)
 from flashback.store import Record
 
 # best-shot rule, to be tuned on real bursts
@@ -299,16 +306,20 @@ def label(name: str, faces: list[str], negative: bool = False) -> dict[str, Any]
                 "INSERT INTO label VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (fingerprint, *box, name, negative, crop and Path(crop).read_bytes()),
             )
+            stamp(state, fingerprint, box)
             labelled += 1
     return {"labelled": labelled}
 
 
 def unlabel(faces: list[str], name: str | None = None) -> dict[str, Any]:
     cache, state = store.cache(), store.state()
+    removed = 0
     with state:
-        removed = sum(
-            remove_labels(state, *locate(cache, face), name) for face in faces
-        )
+        for face in faces:
+            fingerprint, box = locate(cache, face)
+            if count := remove_labels(state, fingerprint, box, name):
+                stamp(state, fingerprint, box)
+                removed += count
     return {"removed": removed}
 
 
@@ -316,6 +327,7 @@ def rename(old: str, new: str) -> dict[str, Any]:
     check_name(new)
     state = store.state()
     with state:
+        stamp_person(state, old)
         renamed = state.execute("UPDATE label SET name = ? WHERE name = ?", (new, old))
     return {"renamed": renamed.rowcount}
 
@@ -323,5 +335,6 @@ def rename(old: str, new: str) -> dict[str, Any]:
 def delete(name: str) -> dict[str, Any]:
     state = store.state()
     with state:
+        stamp_person(state, name)
         deleted = state.execute("DELETE FROM label WHERE name = ?", (name,))
     return {"deleted": deleted.rowcount}

@@ -33,7 +33,8 @@ functions behind the commands directly.
 5. `scan` is the only command that runs models on photos and on the
    pictures of labels. Every other command only reads stored output;
    `search` additionally runs the text model on the query string, and
-   `label` decodes a photo if the crop of the face is missing. The
+   `label` decodes a photo if the crop of the face is missing, and
+   `sync` copies the output that labels need from another host. The
    window's face search runs the face models on its query image through
    `query.likeness`, which is not a command, and stores nothing.
 6. Commands other than `scan` and `search` MUST NOT import PyTorch or
@@ -44,7 +45,8 @@ functions behind the commands directly.
    only the tags below `flashback|` and their attachments. It MUST NOT
    write while darktable runs. That darktable later copies those tags
    into its own sidecars in a photo directory does not break
-   invariant 1.
+   invariant 1. `sync` writes the store of another host too, but only
+   through the `flashback` there.
 
 ## Non-goals
 
@@ -53,7 +55,7 @@ functions behind the commands directly.
   other than the names of people as tags in darktable's library.
 - Duplicate detection, bracket and panorama detection, auto-culling.
 - Decoding RAW sensor data.
-- Merging two stores.
+- Syncing photos between hosts, or model output that no label needs.
 - Finding out which photos were deleted: paths are not stored, so
   `scan --prune` has to be given all the photos there are.
 - Multiple users.
@@ -76,9 +78,9 @@ Python and PyTorch. One installable distribution of two packages:
 `flashback` with its console script, and the window's `flashback_faces`
 with `flashback-faces`. The embedding model uses a GPU when PyTorch
 finds one; everything else runs on the CPU. Model weights are downloaded
-on first use into `$XDG_CACHE_HOME/flashback/`; there is no other
-network access. That directory also holds the crops and previews made
-for the window.
+on first use into `$XDG_CACHE_HOME/flashback/`; the only other network
+access is the `ssh` that `sync` runs. That directory also holds the
+crops and previews made for the window.
 
 The flake has the distribution as the packages `rocm` and `cuda`, and
 as the overlay `default`, which builds it from the package set that it
@@ -102,7 +104,8 @@ its own in [docs/window.md](docs/window.md).
    recomputing finished photos.
 5. Bumping one producer id recomputes that output only.
 6. `info`, `clusters`, `bursts`, `similar`, `people`, `label`, `unlabel`,
-   `rename`, `delete` and `darktable` run with PyTorch made unimportable.
+   `rename`, `delete`, `sync` and `darktable` run with PyTorch made
+   unimportable.
 7. `clusters --cut` at increasing distances yields nested partitions,
    and they equal the partitions obtained by cutting the tree output.
 8. In a burst where one frame is blurred and one is overexposed, the
@@ -126,5 +129,8 @@ its own in [docs/window.md](docs/window.md).
     that are not in the set, and nothing of those that were moved,
     renamed or have a copy left. It deletes nothing if a `PATH` has no
     photo or a photo cannot be read.
-14. `search` ranks a photo matching the query above unrelated photos
+14. After labelling a face on each of two hosts that hold different
+    photos, one `sync` makes `people` on both name the other faces of
+    both persons, without a scan, and leaves both with the same labels.
+15. `search` ranks a photo matching the query above unrelated photos
     (slow test, real model).

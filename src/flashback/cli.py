@@ -98,6 +98,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = command("darktable", "tag the photos of darktable's library with their people")
     p.add_argument("--configdir", metavar="DIR", help="darktable's, as its own flag")
 
+    p = command("sync", "exchange labels with another host, both ways")
+    p.add_argument(
+        "host", metavar="HOST", help="as ssh takes it, or - for the other end of it"
+    )
+
     return parser
 
 
@@ -112,6 +117,10 @@ def run(command: str, **arguments: Any) -> Any:
         from flashback import darktable
 
         return darktable.sync(**arguments)
+    if command == "sync":
+        from flashback.sync import sync
+
+        return sync(**arguments)
     from flashback import query
 
     return getattr(query, command)(**arguments)

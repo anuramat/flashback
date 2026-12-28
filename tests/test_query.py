@@ -13,6 +13,7 @@ from conftest import (
     GREEN,
     LANDMARKS,
     RED,
+    Hosts,
     Run,
     angle,
     face,
@@ -538,7 +539,7 @@ def test_queries_never_scan(run: Run, photos: Path, home: Path) -> None:
 
 # acceptance criterion 6
 def test_queries_run_without_model_libraries(
-    run: Run, photos: Path, home: Path, config: Path
+    run: Run, on: Hosts, photos: Path, home: Path, config: Path
 ) -> None:
     paths = [
         jpeg(photos / f"{i}.jpg", halves(RED, GREEN), time=f"2026:05:01 14:03:0{i}")
@@ -568,6 +569,7 @@ def test_queries_run_without_model_libraries(
         ["darktable"],
         ["rename", "Alice", "Bob"],
         ["unlabel", "--name", "Bob", f"{paths[1]}#0"],
+        ["sync", "other"],
         ["delete", "Bob"],
         ["unlabel", f"{paths[0]}#0"],
     ):
@@ -586,6 +588,7 @@ def test_queries_run_without_model_libraries(
     assert documents["darktable"] == {"tagged": {"Alice": 2}, "unscanned": []}
     assert documents["rename Alice"] == {"renamed": 2}
     assert documents["unlabel --name"] == {"removed": 1}
+    assert documents["sync other"] == {"received": 0, "sent": 2}
     assert documents["delete Bob"] == {"deleted": 1}
     # the check has teeth: the commands that need a model do fail
     for argv in (["search", "red", photos], ["scan", photos]):

@@ -8,6 +8,7 @@ embedding is the colour in its middle.
 
 import io
 import json
+import os
 import sqlite3
 import struct
 import sys
@@ -191,6 +192,36 @@ def run(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> 
         return json.loads(capsys.readouterr().out)
 
     return run
+
+
+Hosts = Callable[..., Any]
+
+
+@pytest.fixture
+def on(run: Run, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Hosts:
+    """Runs the CLI as `run` does, on a host: each has a store and a cache of its own.
+
+    Without a command it only makes that host the current one. `ssh` is a script
+    that runs the command on the host that it is given.
+    """
+    script = tmp_path / "bin" / "ssh"
+    script.parent.mkdir()
+    script.write_text(
+        "#!/bin/sh\n"
+        "shift\n"  # -C
+        "[ $1 != unreachable ] || exit 255\n"
+        f"export FLASHBACK_HOME={tmp_path}/$1/home XDG_CACHE_HOME={tmp_path}/$1/cache\n"
+        'exec sh -c "$2"\n'
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(script.parent), prepend=os.pathsep)
+
+    def on(host: str, *argv: Any) -> Any:
+        monkeypatch.setenv("FLASHBACK_HOME", str(tmp_path / host / "home"))
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / host / "cache"))
+        return run(*argv) if argv else None
+
+    return on
 
 
 def halves(left: tuple[int, int, int], right: tuple[int, int, int]) -> Image.Image:

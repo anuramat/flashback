@@ -52,7 +52,8 @@ unchanged. `-` is not accepted.
 - **face elsewhere**: a face labelled as being a person, on a photo that
   is not in the set, not scanned, or deleted. The store cannot tell
   these apart: it holds no paths. With the whole library open, it is a
-  face on a deleted photo.
+  face on a deleted photo, or on one of another host that labels were
+  [synced](commands.md#flashback-sync-host) with.
 - **likeness**: the cosine similarity of a face to the face searched
   for; of a row, the highest likeness of its faces.
 

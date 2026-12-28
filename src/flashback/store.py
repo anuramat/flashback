@@ -79,13 +79,14 @@ def digest(file: BinaryIO) -> str:
     ).hexdigest()
 
 
-def connect(name: str, schema: str) -> sqlite3.Connection:
+def connect(name: str, *schema: str) -> sqlite3.Connection:
     data_home = os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share"
     home = Path(os.environ.get("FLASHBACK_HOME") or Path(data_home) / "flashback")
     home.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(home / name)
     db.execute("PRAGMA journal_mode=WAL")
-    db.execute(schema)
+    for statement in schema:
+        db.execute(statement)
     return db
 
 
@@ -108,6 +109,11 @@ def state() -> sqlite3.Connection:
         "state.db",
         "CREATE TABLE IF NOT EXISTS label (fingerprint TEXT, x1 REAL, y1 REAL,"
         " x2 REAL, y2 REAL, name TEXT, negative INTEGER, picture BLOB)",
+        # when the labels on a face were last edited, 0 if that was before this table
+        "CREATE TABLE IF NOT EXISTS edit AS"
+        " SELECT DISTINCT fingerprint, x1, y1, x2, y2, 0.0 AS time FROM label",
+        "CREATE INDEX IF NOT EXISTS label_photo ON label (fingerprint)",
+        "CREATE INDEX IF NOT EXISTS edit_photo ON edit (fingerprint)",
     )
 
 

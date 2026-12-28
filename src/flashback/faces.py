@@ -3,6 +3,7 @@
 import io
 import re
 import sqlite3
+import time
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
 from itertools import accumulate
@@ -179,6 +180,38 @@ def remove_labels(
     return len(removed)
 
 
+def stamp(
+    state: sqlite3.Connection,
+    fingerprint: str,
+    box: Sequence[float],
+    edited: float | None = None,
+) -> None:
+    """Records when the labels on a face were edited, by default now, for `sync`.
+
+    A face that has lost its labels keeps the record: that is an edit too.
+    """
+    rows = state.execute(
+        "SELECT rowid, x1, y1, x2, y2 FROM edit WHERE fingerprint = ?", (fingerprint,)
+    )
+    state.executemany(
+        "DELETE FROM edit WHERE rowid = ?",
+        [(rowid,) for rowid, *other in rows.fetchall() if iou(other, box) >= MATCH_IOU],
+    )
+    state.execute(
+        "INSERT INTO edit VALUES (?, ?, ?, ?, ?, ?)",
+        (fingerprint, *box, time.time() if edited is None else edited),
+    )
+
+
+def stamp_person(state: sqlite3.Connection, name: str) -> None:
+    """Records an edit of every face with a label about a name."""
+    rows = state.execute(
+        "SELECT DISTINCT fingerprint, x1, y1, x2, y2 FROM label WHERE name = ?", (name,)
+    )
+    for fingerprint, *box in rows.fetchall():
+        stamp(state, fingerprint, box)
+
+
 def portrayed(cache: sqlite3.Connection, picture: bytes | None) -> list[np.ndarray]:
     """The embedding of the face that the picture of a label was made of.
 
@@ -195,19 +228,23 @@ def portrayed(cache: sqlite3.Connection, picture: bytes | None) -> list[np.ndarr
     return [face["embedding"] for face in nearest if offset(face) < OFF_CENTRE]
 
 
-def needed(cache: sqlite3.Connection) -> set[str]:
-    """The fingerprints that labels need, whether or not their photos still exist.
+def source(cache: sqlite3.Connection, fingerprint: str, picture: bytes | None) -> str:
+    """The fingerprint whose stored faces have the embedding of a label.
 
-    That is the picture of a label, or the photo itself if the picture is no
+    That is the picture of the label, or the photo itself if the picture is no
     substitute for it.
     """
+    if picture and portrayed(cache, picture):
+        return store.digest(io.BytesIO(picture))
+    return fingerprint
+
+
+def needed(cache: sqlite3.Connection) -> set[str]:
+    """The fingerprints that labels need, whether or not their photos still exist."""
     rows = store.state().execute(
         "SELECT fingerprint, picture FROM label WHERE NOT negative"
     )
-    return {
-        store.digest(io.BytesIO(picture)) if portrayed(cache, picture) else fingerprint
-        for fingerprint, picture in rows
-    }
+    return {source(cache, fingerprint, picture) for fingerprint, picture in rows}
 
 
 class Resolved(NamedTuple):

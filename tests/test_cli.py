@@ -27,6 +27,8 @@ from flashback.cli import build_parser
         "delete Alice",
         "darktable",
         "darktable --configdir dir",
+        "sync host",
+        "sync -",
     ],
 )
 def test_accepts(argv: str) -> None:
@@ -48,6 +50,8 @@ def test_accepts(argv: str) -> None:
         "rename Alice",
         "delete",
         "darktable dir",
+        "sync",
+        "sync host other",
         "frobnicate dir",
     ],
 )

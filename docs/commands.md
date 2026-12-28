@@ -288,3 +288,40 @@ gives a face of its photo, labelled or not. darktable nests tags at
 ```
 
 `tagged` is the number of images given the tag of each name.
+
+## `flashback sync HOST`
+
+Makes the labels on this host and on `HOST` the same, for photos that
+are split between the two. `HOST` is as `ssh` takes it, and needs the
+same version of `flashback`. It goes both ways: it does not matter on
+which of the two it is run.
+
+- Of the edits of a face on the two hosts, the later one wins, by their
+  clocks, and the other is dropped. To label, to unlabel, to rename and
+  to delete are edits of every face that they change. A face labelled
+  as not being Alice on one host and as not being Bob on the other is
+  only the later of the two.
+- A rename does not reach a face that got the old name on the other host
+  since the last sync: rename again.
+- With a label go its picture and the stored `faces` that hold its
+  embedding, those of the picture or else of the photo. It names faces
+  at once, without a scan. No other output is copied: each host scans
+  its own photos. As the `faces` are not sent again, a label whose face
+  is not found on its picture names nobody else on the host without the
+  photo once `cache.db` is deleted there or the face model replaced.
+- Only what the other host lacks is sent, about 30 kB per face. A
+  rename sends all the faces of the person again, with their pictures.
+- If it fails halfway, a host has all the edits or none; run it again.
+- [`darktable`](#flashback-darktable---configdir-dir) is run on each
+  host, for its own library.
+
+```json
+{"received": 3, "sent": 12}
+```
+
+These are the numbers of faces whose labels were taken over from
+`HOST`, and by it.
+
+`flashback sync -` is the other end, which `sync` runs on `HOST` through
+`ssh`. It talks over stdin and stdout, one JSON document per line, the
+last of which is its own `received` and `sent`.
